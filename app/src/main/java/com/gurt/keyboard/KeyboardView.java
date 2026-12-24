@@ -39,11 +39,20 @@ class KeyboardView extends View {
             {"-", "/", ":", "؛", "(", ")", "$", "&", "@", "\""},
             {SYM, ".", "،", "؟", "!", "'", DEL},
             {ABC, EMOJI, SPACE, ENTER}};
+    private static final String[][] NUMBERS_EN = {
+            NUMBERS[0],
+            {"-", "/", ":", ";", "(", ")", "$", "&", "@", "\""},
+            {SYM, ".", ",", "?", "!", "'", DEL},
+            NUMBERS[3]};
+
     private static final String[][] SYMBOLS = {
             {"[", "]", "{", "}", "#", "%", "^", "*", "+", "="},
             {"_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"},
-            {NUM, ".", ",", "?", ";", "\u200C", DEL},
+            {NUM, ".", "،", "؟", "؛", "\u200C", DEL},
             {ABC, EMOJI, SPACE, ENTER}};
+    private static final String[][] SYMBOLS_EN = {
+            SYMBOLS[0], SYMBOLS[1], {NUM, ".", ",", "?", "!", "'", DEL}, SYMBOLS[3]};
+
     private static final String[][] EMOJIS = {{ABC, SEARCH, SPACE, DEL}};
     private static final String[][] SEARCHING = {
             {"q", "w", "e", "r", "t", "y", "u", "i", "o", "p"},
@@ -161,7 +170,8 @@ class KeyboardView extends View {
 
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
-        setMeasuredDimension(MeasureSpec.getSize(widthSpec), Math.round(headroom + STRIP * dp + extra() + 232 * dp * prefs.getInt("height", 100) / 100f));
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), Math.round(headroom + STRIP * dp + extra()
+                        + Math.min(MeasureSpec.getSize(widthSpec), 480 * dp) * 632 / 1280f * prefs.getInt("height", 100) / 100f));
     }
 
     @Override
@@ -173,32 +183,53 @@ class KeyboardView extends View {
         return page == SEARCHING ? RESULTS * dp : 0;
     }
 
-    private static float weight(String code) {
+    /** Fixed key width in reference units, or 0 to share the space that is left. */
+    private float fixedWidth(String code, String[] row) {
         switch (code) {
-            case SPACE: return 4.2f;
-            case ENTER: return 1.6f;
-            case DEL: case SHIFT: case SYM: case CLOSE: return 1.4f;
-            case NUM: case ABC: case SEARCH: return 1.1f;
-            default: return 1f;
+            case SPACE: return 0;
+            case ENTER: return 299;
+            case NUM: case ABC:
+                return row[0].equals(code) && row.length < 6 ? 172 : 147;
+            case EMOJI: return 109;
+            case SEARCH: return 109;
+            case CLOSE: return 172;
+            case SHIFT: case SYM: return 147;
+            case DEL: return page == KURDISH ? 199 : 147;
+            default: return page == ENGLISH || page == SEARCHING ? 109 : 0;
         }
     }
 
     private void layoutKeys() {
         keys.clear();
-        float gap = 6 * dp, keyTop = headroom + STRIP * dp + extra();
-        float rowHeight = (getHeight() - (page == EMOJIS ? headroom : keyTop)) / 4f;
-        float first = page == EMOJIS ? getHeight() - rowHeight : keyTop;
+        float u = getWidth() / 1280f, gap = 17.8f * u, margin = 15 * u;
+        keyTop = headroom + STRIP * dp + extra();
+        float pitch = (getHeight() - (page == EMOJIS ? headroom : keyTop)) / 4f;
+        float first = page == EMOJIS ? getHeight() - pitch : keyTop;
+        float keyHeight = pitch * 127 / 158;
         for (int r = 0; r < page.length; r++) {
-            float total = 0;
-            for (String code : page[r]) total += weight(code);
-            float unit = (getWidth() - gap) / total;
-            float x = gap / 2;
-            for (String code : page[r]) {
-                Key key = new Key(code);
-                float width = unit * weight(code);
-                key.box.set(x + gap / 2, first + r * rowHeight + 5 * dp, x + width - gap / 2, first + (r + 1) * rowHeight - 5 * dp);
+            String[] row = page[r];
+            float used = gap * (row.length - 1);
+            int flexible = 0;
+            for (String code : row) {
+                float width = fixedWidth(code, row) * u;
+                used += width;
+                if (width == 0) flexible++;
+            }
+            float room = getWidth() - 2 * margin;
+            float share = flexible > 0 ? (room - used) / flexible : 0;
+            float x = flexible > 0 ? margin : margin + (room - used) / 2;
+            float top = first + r * pitch + (pitch - keyHeight) / 2;
+            for (int i = 0; i < row.length; i++) {
+                float width = fixedWidth(row[i], row) * u;
+                if (width == 0) width = share;
+                float left = x;
+                // Shift and delete sit at the edges, apart from the letters.
+                if (row[0].equals(SHIFT) && i == 0) left = margin;
+                if (row[0].equals(SHIFT) && i == row.length - 1) left = getWidth() - margin - width;
+                Key key = new Key(row[i]);
+                key.box.set(left, top, left + width, top + keyHeight);
                 keys.add(key);
-                x += width;
+                x += width + gap;
             }
         }
     }
@@ -220,11 +251,13 @@ class KeyboardView extends View {
         switch (code) {
             case SHIFT: return "";
             case DEL: return "⌫";
-            case ENTER: return enterLabel();
+            case ENTER:
+                String enter = enterLabel();
+                return english && enter.equals("↵") ? "Enter" : enter;
             case EMOJI: return "";
             case SEARCH: return "🔍";
             case CLOSE: return "✕";
-            case SPACE: return "";
+            case SPACE: return english || page == SEARCHING ? "space" : "";
             case ABC: return english ? "ABC" : "کورد";
             case "\u200C": return "ZWNJ";
             default: return shift && page == ENGLISH ? code.toUpperCase(java.util.Locale.ROOT) : code;
@@ -245,7 +278,7 @@ class KeyboardView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTypeface(english ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
         if (page == EMOJIS) drawEmoji(canvas);
         else {
             paint.setColor(0xFF1A171A);
@@ -265,8 +298,8 @@ class KeyboardView extends View {
             text(canvas, s, r.centerX(), r.centerY(), s.length() > 2 ? 16 : 23, 0xFFFFFFFF);
             if (key.code.equals(SHIFT)) drawShift(canvas, r.centerX(), r.centerY());
             if (key.code.equals(EMOJI)) drawSmiley(canvas, r.centerX(), r.centerY(), color);
-            if (key.code.equals(SPACE)) {
-                text(canvas, english ? "EN" : "ک", r.right - 14 * dp, r.bottom - 10 * dp, 12, 0xFF9A979C);
+            if (key.code.equals(SPACE) && !english && page != SEARCHING) {
+                text(canvas, "ک", r.right - 14 * dp, r.bottom - 10 * dp, 12, 0xFF9A979C);
             }
         }
         if (popup != null) {
@@ -670,8 +703,8 @@ class KeyboardView extends View {
             case DEL: service.delete(); break;
             case ENTER: service.enter(); break;
             case SPACE: service.type(" "); break;
-            case NUM: show(NUMBERS); break;
-            case SYM: show(SYMBOLS); break;
+            case NUM: show(english ? NUMBERS_EN : NUMBERS); break;
+            case SYM: show(english ? SYMBOLS_EN : SYMBOLS); break;
             case EMOJI: show(EMOJIS); break;
             case ABC: show(english ? ENGLISH : KURDISH); break;
             default:
