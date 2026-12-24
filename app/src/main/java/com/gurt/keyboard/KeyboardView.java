@@ -13,6 +13,7 @@ import android.graphics.Typeface;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -103,7 +104,27 @@ class KeyboardView extends View {
     private boolean onGrid, dragging;
     private ValueAnimator slide;
     private Key preview;
-    private final Runnable hidePreview = () -> { preview = null; invalidate(); };
+    /** 0 = hidden, 1 = fully grown. */
+    private float grow;
+    private ValueAnimator pop;
+    private final Runnable hidePreview = this::fadePreview;
+
+    private void animatePreview(float to, long time) {
+        if (pop != null) pop.cancel();
+        pop = ValueAnimator.ofFloat(grow, to);
+        pop.setDuration(time);
+        pop.setInterpolator(new DecelerateInterpolator());
+        pop.addUpdateListener(a -> {
+            grow = (float) a.getAnimatedValue();
+            if (grow == 0) preview = null;
+            invalidate();
+        });
+        pop.start();
+    }
+
+    private void fadePreview() {
+        animatePreview(0, 90);
+    }
 
     KeyboardView(KeyboardService service) {
         super(service);
@@ -190,7 +211,7 @@ class KeyboardView extends View {
             case SHIFT: return "⇧";
             case DEL: return "⌫";
             case ENTER: return enterLabel();
-            case EMOJI: return "☺";
+            case EMOJI: return "";
             case SPACE: return "";
             case ABC: return english ? "ABC" : "کورد";
             case "\u200C": return "ZWNJ";
@@ -228,6 +249,7 @@ class KeyboardView extends View {
             if ((key == down && key != preview) || (shift && key.code.equals(SHIFT))) color = 0xFF6A676C;
             box(canvas, r, color);
             text(canvas, s, r.centerX(), r.centerY(), s.length() > 2 ? 16 : 23, 0xFFFFFFFF);
+            if (key.code.equals(EMOJI)) drawSmiley(canvas, r.centerX(), r.centerY(), color);
             if (key.code.equals(SPACE)) {
                 text(canvas, english ? "EN" : "ک", r.right - 14 * dp, r.bottom - 10 * dp, 12, 0xFF9A979C);
             }
@@ -241,8 +263,27 @@ class KeyboardView extends View {
                 text(canvas, popup[i], left + cell / 2, popupBox.centerY(), 24, 0xFFFFFFFF);
             }
         } else if (preview != null) {
+            int saved = canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), Math.round(255 * Math.min(1, grow * 1.4f)));
+            float scale = .82f + .18f * grow;
+            canvas.scale(scale, scale, preview.box.centerX(), preview.box.bottom);
             drawPreview(canvas, preview);
+            canvas.restoreToCount(saved);
         }
+    }
+
+    /** White grinning face with the eyes and mouth cut out in the key colour. */
+    private void drawSmiley(Canvas canvas, float x, float y, int keyColor) {
+        float r = 11 * dp;
+        paint.setColor(0xFFFFFFFF);
+        canvas.drawCircle(x, y, r, paint);
+        paint.setColor(keyColor | 0xFF000000);
+        if (page == EMOJIS) paint.setColor(0xFF3D3B3E);
+        canvas.drawCircle(x - r * .34f, y - r * .28f, r * .14f, paint);
+        canvas.drawCircle(x + r * .34f, y - r * .28f, r * .14f, paint);
+        RectF mouth = new RectF(x - r * .62f, y - r * .52f, x + r * .62f, y + r * .68f);
+        canvas.drawArc(mouth, 10, 160, false, paint);
+        paint.setColor(0xFFFFFFFF);
+        canvas.drawRect(x - r * .48f, y + r * .2f, x + r * .48f, y + r * .32f, paint);
     }
 
     /** The enlarged letter that grows out of the pressed key. */
@@ -469,7 +510,7 @@ class KeyboardView extends View {
         String picked = popup != null ? popup[choice] : null;
         boolean wasHeld = held;
         release();
-        if (preview != null) postDelayed(hidePreview, 130);
+        if (preview != null) postDelayed(hidePreview, 80);
         if (picked != null) service.type(picked);
         else if (key != null && !wasHeld) press(key);
     }
@@ -488,6 +529,9 @@ class KeyboardView extends View {
                 down = keyAt(e.getX(i), e.getY(i));
                 removeCallbacks(hidePreview);
                 preview = page != EMOJIS && down != null && isCharacter(down.code) ? down : null;
+                if (pop != null) pop.cancel();
+                grow = .35f;
+                if (preview != null) animatePreview(1, 70);
                 if (down != null) postDelayed(longPress, 350);
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 invalidate();
