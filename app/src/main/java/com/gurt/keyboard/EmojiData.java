@@ -20,6 +20,21 @@ class EmojiData {
     final List<Integer> firstPage = new ArrayList<>();
     final Map<String, String[]> tones = new HashMap<>();
 
+    private final List<String[]> names = new ArrayList<>(); // emoji, " english name"
+
+    /** Emojis whose English name has words starting with each typed word. */
+    List<String> search(String query) {
+        List<String> found = new ArrayList<>();
+        String[] words = query.trim().toLowerCase(java.util.Locale.ROOT).split(" +");
+        if (words[0].isEmpty()) return found;
+        for (String[] entry : names) {
+            boolean all = true;
+            for (String word : words) all &= entry[1].contains(" " + word);
+            if (all) found.add(entry[0]);
+        }
+        return found;
+    }
+
     int category(int page) {
         int i = firstPage.size() - 1;
         while (i > 0 && firstPage.get(i) > page) i--;
@@ -58,6 +73,8 @@ class EmojiData {
                 if (!paint.hasGlyph(emoji)) continue;
                 if (tone == 0) {
                     bases.put(key, emoji);
+                    String name = line.substring(line.indexOf('#') + 1).replaceFirst("^.*? E\\d+\\.\\d+ ", "");
+                    names.add(new String[] {emoji, " " + name.toLowerCase(java.util.Locale.ROOT).replace('-', ' ').replace(":", "")});
                     List<String> list = groups.get(group);
                     if (list == null) groups.put(group, list = new ArrayList<>());
                     list.add(emoji);

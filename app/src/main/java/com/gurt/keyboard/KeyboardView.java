@@ -21,7 +21,8 @@ import java.util.Map;
 /** Draws the keys and handles touches. Nothing typed is stored. */
 class KeyboardView extends View {
     private static final String SHIFT = "SHIFT", DEL = "DEL", ENTER = "ENTER", SPACE = "SPACE",
-            NUM = "123", ABC = "ABC", EMOJI = "EMOJI", SYM = "#+=";
+            NUM = "123", ABC = "ABC", EMOJI = "EMOJI", SYM = "#+=",
+            SEARCH = "SEARCH", CLOSE = "CLOSE";
 
     private static final String[][] KURDISH = {
             {"ق", "و", "ە", "ر", "ت", "ی", "ئ", "ح", "ۆ", "پ"},
@@ -43,7 +44,12 @@ class KeyboardView extends View {
             {"_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"},
             {NUM, ".", ",", "?", ";", "\u200C", DEL},
             {ABC, EMOJI, SPACE, ENTER}};
-    private static final String[][] EMOJIS = {{ABC, SPACE, DEL}};
+    private static final String[][] EMOJIS = {{ABC, SEARCH, SPACE, DEL}};
+    private static final String[][] SEARCHING = {
+            {"q", "w", "e", "r", "t", "y", "u", "i", "o", "p"},
+            {"a", "s", "d", "f", "g", "h", "j", "k", "l"},
+            {"z", "x", "c", "v", "b", "n", "m", DEL},
+            {CLOSE, SPACE}};
 
     // Hold a key to get these.
     private static final Map<String, String[]> MORE = new HashMap<>();
@@ -78,10 +84,11 @@ class KeyboardView extends View {
         public void run() {
             if (down == null) return;
             if (down.code.equals(DEL)) {
-                service.delete();
+                if (page == SEARCHING) erase();
+                else service.delete();
                 held = true;
                 postDelayed(this, 60);
-            } else if (down.code.equals(SPACE)) {
+            } else if (down.code.equals(SPACE) && page != SEARCHING) {
                 held = true;
                 english = !english;
                 shift = caps = false;
@@ -112,6 +119,11 @@ class KeyboardView extends View {
     private int pressedWord = -1;
     private boolean onStrip, caps;
     private long lastShift;
+    private static final float RESULTS = 46;
+    private String query = "";
+    private List<String> results = new ArrayList<>();
+    private int resultStart, pressedResult = -1;
+    private float resultX;
 
     KeyboardView(KeyboardService service) {
         super(service);
@@ -142,13 +154,14 @@ class KeyboardView extends View {
         scroll = 0;
         if (slide != null) slide.cancel();
         page = next;
+        requestLayout();
         layoutKeys();
         invalidate();
     }
 
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
-        setMeasuredDimension(MeasureSpec.getSize(widthSpec), Math.round(headroom + STRIP * dp + 232 * dp * prefs.getInt("height", 100) / 100f));
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), Math.round(headroom + STRIP * dp + extra() + 232 * dp * prefs.getInt("height", 100) / 100f));
     }
 
     @Override
@@ -156,19 +169,23 @@ class KeyboardView extends View {
         layoutKeys();
     }
 
+    private float extra() {
+        return page == SEARCHING ? RESULTS * dp : 0;
+    }
+
     private static float weight(String code) {
         switch (code) {
             case SPACE: return 4.2f;
             case ENTER: return 1.6f;
-            case DEL: case SHIFT: case SYM: return 1.4f;
-            case NUM: case ABC: return 1.1f;
+            case DEL: case SHIFT: case SYM: case CLOSE: return 1.4f;
+            case NUM: case ABC: case SEARCH: return 1.1f;
             default: return 1f;
         }
     }
 
     private void layoutKeys() {
         keys.clear();
-        float gap = 6 * dp, keyTop = headroom + STRIP * dp;
+        float gap = 6 * dp, keyTop = headroom + STRIP * dp + extra();
         float rowHeight = (getHeight() - (page == EMOJIS ? headroom : keyTop)) / 4f;
         float first = page == EMOJIS ? getHeight() - rowHeight : keyTop;
         for (int r = 0; r < page.length; r++) {
@@ -205,6 +222,8 @@ class KeyboardView extends View {
             case DEL: return "⌫";
             case ENTER: return enterLabel();
             case EMOJI: return "";
+            case SEARCH: return "🔍";
+            case CLOSE: return "✕";
             case SPACE: return "";
             case ABC: return english ? "ABC" : "کورد";
             case "\u200C": return "ZWNJ";
@@ -231,7 +250,8 @@ class KeyboardView extends View {
         else {
             paint.setColor(0xFF1A171A);
             canvas.drawRect(0, headroom, getWidth(), getHeight(), paint);
-            drawStrip(canvas);
+            if (page == SEARCHING) drawSearch(canvas);
+            else drawStrip(canvas);
         }
         for (Key key : keys) {
             RectF r = key.box;
@@ -282,6 +302,59 @@ class KeyboardView extends View {
         canvas.drawPath(arrow, paint);
         paint.setStyle(Paint.Style.FILL);
         if (caps) canvas.drawRect(x - 6 * u, y + 10 * u, x + 6 * u, y + 12.4f * u, paint);
+    }
+
+    // ---- Emoji search (typing stays inside the keyboard) ----
+
+    private void search(String next) {
+        query = next;
+        results = emoji.search(query);
+        resultStart = 0;
+        invalidate();
+    }
+
+    private void erase() {
+        if (!query.isEmpty()) search(query.substring(0, query.length() - 1));
+    }
+
+    private void drawSearch(Canvas canvas) {
+        RectF field = new RectF(8 * dp, headroom + 5 * dp, getWidth() - 8 * dp, headroom + STRIP * dp - 3 * dp);
+        box(canvas, field, 0xFF3D3B3E);
+        text(canvas, query.isEmpty() ? "Search emoji in English" : query + "|", field.centerX(), field.centerY(),
+                16, query.isEmpty() ? 0xFF9A979C : 0xFFFFFFFF);
+        float cell = getWidth() / 8f, middle = headroom + (STRIP + RESULTS / 2) * dp;
+        if (results.isEmpty() && !query.trim().isEmpty()) {
+            text(canvas, "No emoji found", getWidth() / 2f, middle, 14, 0xFF9A979C);
+        }
+        for (int i = 0; i < 8 && resultStart + i < results.size(); i++) {
+            text(canvas, results.get(resultStart + i), (i + .5f) * cell, middle, 27, 0xFFFFFFFF);
+        }
+    }
+
+    private boolean touchSearch(MotionEvent e) {
+        int action = e.getActionMasked();
+        float top = headroom + STRIP * dp;
+        if (action == MotionEvent.ACTION_DOWN) {
+            if (e.getY() < headroom || e.getY() >= top + RESULTS * dp) return false;
+            pressedResult = e.getY() < top ? 8 : Math.max(0, Math.min(7, (int) (e.getX() / (getWidth() / 8f))));
+            resultX = e.getX();
+            return true;
+        }
+        if (pressedResult < 0) return false;
+        if (action == MotionEvent.ACTION_UP) {
+            float moved = e.getX() - resultX;
+            if (pressedResult < 8 && Math.abs(moved) > 30 * dp) {
+                int next = resultStart + (moved < 0 ? 8 : -8);
+                if (next >= 0 && next < results.size()) resultStart = next;
+            } else if (resultStart + pressedResult < results.size() && pressedResult < 8) {
+                service.type(results.get(resultStart + pressedResult));
+            }
+            pressedResult = -1;
+            invalidate();
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            pressedResult = -1;
+        }
+        return true;
     }
 
     // ---- Suggestion strip ----
@@ -544,7 +617,7 @@ class KeyboardView extends View {
 
     private static boolean isCharacter(String code) {
         switch (code) {
-            case SHIFT: case DEL: case ENTER: case SPACE: case NUM: case ABC: case EMOJI: case SYM:
+            case SHIFT: case DEL: case ENTER: case SPACE: case NUM: case ABC: case EMOJI: case SYM: case SEARCH: case CLOSE:
             case "\u200C": return false;
             default: return true;
         }
@@ -572,7 +645,17 @@ class KeyboardView extends View {
     }
 
     private void press(Key key) {
+        if (page == SEARCHING) {
+            switch (key.code) {
+                case CLOSE: show(EMOJIS); break;
+                case DEL: erase(); break;
+                case SPACE: search(query + " "); break;
+                default: search(query + key.code);
+            }
+            return;
+        }
         switch (key.code) {
+            case SEARCH: show(SEARCHING); search(""); break;
             case SHIFT:
                 long now = android.os.SystemClock.uptimeMillis();
                 if (caps) {
@@ -610,7 +693,7 @@ class KeyboardView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (page == EMOJIS ? touchEmoji(e) : touchStrip(e)) return true;
+        if (page == EMOJIS ? touchEmoji(e) : page == SEARCHING ? touchSearch(e) : touchStrip(e)) return true;
         int action = e.getActionMasked();
         int i = e.getActionIndex();
         switch (action) {
