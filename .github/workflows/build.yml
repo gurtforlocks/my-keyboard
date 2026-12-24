@@ -17,6 +17,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      # Keep one signing key between builds so updates install over the old app.
+      - uses: actions/cache@v4
+        with:
+          path: ~/keyboard.keystore
+          key: signing-key-v1
+      - name: Create signing key on first run
+        run: |
+          test -f ~/keyboard.keystore || keytool -genkeypair -keystore ~/keyboard.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=My Keyboard"
+      - name: Download the emoji list
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fsSL https://unicode.org/Public/emoji/latest/emoji-test.txt -o app/src/main/assets/emoji-test.txt
       - run: gradle assembleDebug --no-daemon
       - name: Publish APK
         env:

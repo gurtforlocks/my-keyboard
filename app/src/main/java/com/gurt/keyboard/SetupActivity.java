@@ -2,12 +2,15 @@ package com.gurt.keyboard;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
 
 public class SetupActivity extends Activity {
     @Override
@@ -26,6 +29,23 @@ public class SetupActivity extends Activity {
         test.setHint("3. Type here to test");
         box.addView(enable);
         box.addView(pick);
+        TextView label = new TextView(this);
+        SharedPreferences prefs = getSharedPreferences("settings", 0);
+        SeekBar height = new SeekBar(this);
+        height.setMax(60); // 80% to 140%
+        height.setProgress(prefs.getInt("height", 100) - 80);
+        label.setText("Keyboard height: " + prefs.getInt("height", 100) + "%");
+        label.setPadding(0, 48, 0, 16);
+        height.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+                label.setText("Keyboard height: " + (value + 80) + "%");
+                prefs.edit().putInt("height", value + 80).apply();
+            }
+            public void onStartTrackingTouch(SeekBar bar) { }
+            public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        box.addView(label);
+        box.addView(height);
         box.addView(test);
         setContentView(box);
     }

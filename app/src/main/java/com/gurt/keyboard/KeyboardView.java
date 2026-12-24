@@ -1,6 +1,12 @@
 package com.gurt.keyboard;
 
+import android.animation.ValueAnimator;
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Path;
+import android.graphics.Shader;
+import android.view.inputmethod.EditorInfo;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -37,11 +43,7 @@ class KeyboardView extends View {
             {"_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"},
             {NUM, ".", ",", "?", ";", "\u200C", DEL},
             {ABC, EMOJI, SPACE, ENTER}};
-    private static final String[][] EMOJIS = {
-            {"😀", "😂", "🤣", "😊", "😍", "😘", "😎", "🤔"},
-            {"😢", "😭", "😡", "😴", "🙄", "😅", "🥰", "😉"},
-            {"👍", "👎", "🙏", "👏", "💪", "❤️", "💔", "🔥"},
-            {ABC, "🎉", SPACE, DEL, ENTER}};
+    private static final String[][] EMOJIS = {{ABC, SPACE, DEL}};
 
     // Hold a key to get these.
     private static final Map<String, String[]> MORE = new HashMap<>();
@@ -90,19 +92,42 @@ class KeyboardView extends View {
         }
     };
 
+    /** Clear strip above the keys where the letter previews are drawn. */
+    final float headroom;
+    private static final int COLUMNS = 8, ROWS = 4;
+    private final SharedPreferences prefs;
+    private final SharedPreferences.OnSharedPreferenceChangeListener onPrefs;
+    private EmojiData emoji;
+    private int emojiPage, touchedEmoji = -1;
+    private float scroll, startX, startY;
+    private boolean onGrid, dragging;
+    private ValueAnimator slide;
+    private Key preview;
+    private final Runnable hidePreview = () -> { preview = null; invalidate(); };
+
     KeyboardView(KeyboardService service) {
         super(service);
         this.service = service;
         dp = getResources().getDisplayMetrics().density;
+        headroom = 56 * dp;
+        prefs = service.getSharedPreferences("settings", 0);
+        onPrefs = (p, key) -> requestLayout();
+        prefs.registerOnSharedPreferenceChangeListener(onPrefs);
     }
 
     void reset() {
         release();
         shift = false;
+        preview = null;
+        requestLayout();
         show(english ? ENGLISH : KURDISH);
     }
 
     private void show(String[][] next) {
+        if (next == EMOJIS && emoji == null) emoji = new EmojiData(getContext(), COLUMNS * ROWS);
+        preview = null;
+        scroll = 0;
+        if (slide != null) slide.cancel();
         page = next;
         layoutKeys();
         invalidate();
@@ -110,7 +135,7 @@ class KeyboardView extends View {
 
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
-        setMeasuredDimension(MeasureSpec.getSize(widthSpec), Math.round(232 * dp));
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), Math.round(headroom + 232 * dp * prefs.getInt("height", 100) / 100f));
     }
 
     @Override
@@ -130,7 +155,8 @@ class KeyboardView extends View {
 
     private void layoutKeys() {
         keys.clear();
-        float gap = 6 * dp, rowHeight = getHeight() / 4f;
+        float gap = 6 * dp, rowHeight = (getHeight() - headroom) / 4f;
+        float first = page == EMOJIS ? getHeight() - rowHeight : headroom;
         for (int r = 0; r < page.length; r++) {
             float total = 0;
             for (String code : page[r]) total += weight(code);
@@ -139,10 +165,23 @@ class KeyboardView extends View {
             for (String code : page[r]) {
                 Key key = new Key(code);
                 float width = unit * weight(code);
-                key.box.set(x + gap / 2, r * rowHeight + 6 * dp, x + width - gap / 2, (r + 1) * rowHeight - 6 * dp);
+                key.box.set(x + gap / 2, first + r * rowHeight + 5 * dp, x + width - gap / 2, first + (r + 1) * rowHeight - 5 * dp);
                 keys.add(key);
                 x += width;
             }
+        }
+    }
+
+    private String enterLabel() {
+        EditorInfo info = service.getCurrentInputEditorInfo();
+        if (info == null || (info.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return "↵";
+        switch (info.imeOptions & EditorInfo.IME_MASK_ACTION) {
+            case EditorInfo.IME_ACTION_DONE: return "Done";
+            case EditorInfo.IME_ACTION_GO: return "Go";
+            case EditorInfo.IME_ACTION_SEARCH: return "Search";
+            case EditorInfo.IME_ACTION_SEND: return "Send";
+            case EditorInfo.IME_ACTION_NEXT: return "Next";
+            default: return "↵";
         }
     }
 
@@ -150,7 +189,7 @@ class KeyboardView extends View {
         switch (code) {
             case SHIFT: return "⇧";
             case DEL: return "⌫";
-            case ENTER: return "↵";
+            case ENTER: return enterLabel();
             case EMOJI: return "☺";
             case SPACE: return "";
             case ABC: return english ? "ABC" : "کورد";
@@ -173,15 +212,22 @@ class KeyboardView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        canvas.drawColor(0xFF1A171A);
-        paint.setTypeface(Typeface.DEFAULT);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        if (page == EMOJIS) drawEmoji(canvas);
+        else {
+            paint.setColor(0xFF1A171A);
+            canvas.drawRect(0, headroom, getWidth(), getHeight(), paint);
+        }
         for (Key key : keys) {
             RectF r = key.box;
             RectF shadow = new RectF(r.left, r.top + dp, r.right, r.bottom + dp);
-            box(canvas, shadow, 0xFF080708);
-            box(canvas, r, key == down || (shift && key.code.equals(SHIFT)) ? 0xFF6A676C : 0xFF3D3B3E);
+            box(canvas, shadow, page == EMOJIS ? 0x40000000 : 0xFF080708);
+            int color = page == EMOJIS ? 0x2EFFFFFF : 0xFF3D3B3E;
             String s = label(key.code);
-            text(canvas, s, r.centerX(), r.centerY(), s.length() > 2 ? 17 : 23, 0xFFFFFFFF);
+            if (key.code.equals(ENTER) && !s.equals("↵")) color = 0xFF0A84FF;
+            if ((key == down && key != preview) || (shift && key.code.equals(SHIFT))) color = 0xFF6A676C;
+            box(canvas, r, color);
+            text(canvas, s, r.centerX(), r.centerY(), s.length() > 2 ? 16 : 23, 0xFFFFFFFF);
             if (key.code.equals(SPACE)) {
                 text(canvas, english ? "EN" : "ک", r.right - 14 * dp, r.bottom - 10 * dp, 12, 0xFF9A979C);
             }
@@ -191,10 +237,170 @@ class KeyboardView extends View {
             float cell = popupBox.width() / popup.length;
             for (int i = 0; i < popup.length; i++) {
                 float left = popupBox.left + i * cell;
-                if (i == choice) box(canvas, new RectF(left, popupBox.top, left + cell, popupBox.bottom), 0xFF0A7AFF);
+                if (i == choice) box(canvas, new RectF(left, popupBox.top, left + cell, popupBox.bottom), 0xFF0A84FF);
                 text(canvas, popup[i], left + cell / 2, popupBox.centerY(), 24, 0xFFFFFFFF);
             }
+        } else if (preview != null) {
+            drawPreview(canvas, preview);
         }
+    }
+
+    /** The enlarged letter that grows out of the pressed key. */
+    private void drawPreview(Canvas canvas, Key key) {
+        RectF r = key.box;
+        float width = Math.max(r.width() * 1.5f, 48 * dp);
+        float left = Math.max(dp, Math.min(r.centerX() - width / 2, getWidth() - width - dp));
+        RectF head = new RectF(left, r.top - 52 * dp, left + width, r.top - 2 * dp);
+        Path shape = new Path();
+        shape.addRoundRect(head, 11 * dp, 11 * dp, Path.Direction.CW);
+        Path stem = new Path();
+        stem.addRoundRect(r, 9 * dp, 9 * dp, Path.Direction.CW);
+        shape.op(stem, Path.Op.UNION);
+        Path neck = new Path();
+        neck.moveTo(head.left, head.bottom - 11 * dp);
+        neck.cubicTo(head.left, head.bottom + 4 * dp, r.left, r.top - 4 * dp, r.left, r.top + 12 * dp);
+        neck.lineTo(r.right, r.top + 12 * dp);
+        neck.cubicTo(r.right, r.top - 4 * dp, head.right, head.bottom + 4 * dp, head.right, head.bottom - 11 * dp);
+        neck.close();
+        shape.op(neck, Path.Op.UNION);
+        paint.setColor(0xFF5A575C);
+        paint.setShadowLayer(6 * dp, 0, 2 * dp, 0x80000000);
+        canvas.drawPath(shape, paint);
+        paint.clearShadowLayer();
+        text(canvas, label(key.code), head.centerX(), head.centerY(), 32, 0xFFFFFFFF);
+    }
+
+    // ---- Emoji page ----
+
+    private float gridTop() { return headroom + 24 * dp; }
+    private float tabsTop() { return getHeight() - (getHeight() - headroom) / 4f - 30 * dp; }
+
+    private void drawEmoji(Canvas canvas) {
+        // Frosted-glass look: see-through dark tint with a soft light sheen.
+        RectF all = new RectF(0, headroom, getWidth(), getHeight() + 20 * dp);
+        paint.setShader(new LinearGradient(0, headroom, 0, getHeight(), 0xD03A363E, 0xE61A171C, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(all, 18 * dp, 18 * dp, paint);
+        paint.setShader(null);
+        paint.setColor(0x33FFFFFF);
+        canvas.drawRect(18 * dp, headroom, getWidth() - 18 * dp, headroom + dp, paint);
+
+        text(canvas, emoji.titles.get(emojiPage), getWidth() / 2f, headroom + 13 * dp, 12, 0xFFB9B5BE);
+
+        float cellW = (float) getWidth() / COLUMNS, cellH = (tabsTop() - gridTop()) / ROWS;
+        float size = Math.min(cellW, cellH) * 0.66f / dp;
+        canvas.save();
+        canvas.clipRect(0, gridTop(), getWidth(), tabsTop());
+        for (int p = Math.max(0, emojiPage - 1); p <= Math.min(emoji.pages.size() - 1, emojiPage + 1); p++) {
+            List<String> list = emoji.pages.get(p);
+            float shift = (p - emojiPage) * getWidth() + scroll;
+            for (int i = 0; i < list.size(); i++) {
+                text(canvas, list.get(i), shift + (i % COLUMNS + .5f) * cellW,
+                        gridTop() + (i / COLUMNS + .5f) * cellH, size, 0xFFFFFFFF);
+            }
+        }
+        canvas.restore();
+
+        float tab = (float) getWidth() / emoji.firstPage.size();
+        int current = emoji.category(emojiPage);
+        for (int i = 0; i < emoji.firstPage.size(); i++) {
+            float x = (i + .5f) * tab, y = tabsTop() + 15 * dp;
+            if (i == current) {
+                paint.setColor(0x33FFFFFF);
+                canvas.drawCircle(x, y, 14 * dp, paint);
+            }
+            text(canvas, emoji.icons.get(i), x, y, 17, 0xFFFFFFFF);
+        }
+    }
+
+    private int emojiAt(float x, float y) {
+        float cellW = (float) getWidth() / COLUMNS, cellH = (tabsTop() - gridTop()) / ROWS;
+        int column = Math.max(0, Math.min(COLUMNS - 1, (int) (x / cellW)));
+        int row = Math.max(0, Math.min(ROWS - 1, (int) ((y - gridTop()) / cellH)));
+        int i = row * COLUMNS + column;
+        return i < emoji.pages.get(emojiPage).size() ? i : -1;
+    }
+
+    private void goTo(int next, float from) {
+        emojiPage = next;
+        scroll = from;
+        if (slide != null) slide.cancel();
+        slide = ValueAnimator.ofFloat(from, 0);
+        slide.setDuration(180);
+        slide.addUpdateListener(a -> { scroll = (float) a.getAnimatedValue(); invalidate(); });
+        slide.start();
+    }
+
+    private final Runnable emojiHold = () -> {
+        if (touchedEmoji < 0 || dragging) return;
+        String picked = emoji.pages.get(emojiPage).get(touchedEmoji);
+        String[] tones = emoji.tones.get(picked);
+        if (tones == null) return;
+        popup = tones;
+        choice = 0;
+        float cellW = (float) getWidth() / COLUMNS, cellH = (tabsTop() - gridTop()) / ROWS;
+        float width = Math.min(getWidth(), popup.length * 44 * dp), height = 48 * dp;
+        float centre = (touchedEmoji % COLUMNS + .5f) * cellW;
+        float left = Math.max(0, Math.min(centre - width / 2, getWidth() - width));
+        float top = gridTop() + (touchedEmoji / COLUMNS) * cellH - height;
+        popupBox.set(left, top, left + width, top + height);
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        invalidate();
+    };
+
+    /** Returns true if the touch belongs to the emoji grid or the category tabs. */
+    private boolean touchEmoji(MotionEvent e) {
+        float x = e.getX(), y = e.getY();
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            float bottom = tabsTop() + 30 * dp;
+            onGrid = y >= headroom && y < bottom;
+            if (!onGrid) return false;
+            if (slide != null) slide.cancel();
+            scroll = 0;
+            startX = x;
+            startY = y;
+            dragging = false;
+            touchedEmoji = y >= gridTop() && y < tabsTop() ? emojiAt(x, y) : -1;
+            postDelayed(emojiHold, 400);
+            invalidate();
+            return true;
+        }
+        if (!onGrid) return false;
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (popup != null) {
+                float cell = popupBox.width() / popup.length;
+                choice = Math.max(0, Math.min(popup.length - 1, (int) ((x - popupBox.left) / cell)));
+            } else {
+                if (Math.abs(x - startX) > 12 * dp) {
+                    dragging = true;
+                    removeCallbacks(emojiHold);
+                }
+                if (dragging) scroll = x - startX;
+            }
+            invalidate();
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            removeCallbacks(emojiHold);
+            onGrid = false;
+            boolean up = action == MotionEvent.ACTION_UP;
+            if (popup != null) {
+                if (up) service.type(popup[choice]);
+                popup = null;
+            } else if (dragging) {
+                int next = emojiPage;
+                if (up && scroll < -getWidth() / 6f) next++;
+                if (up && scroll > getWidth() / 6f) next--;
+                next = Math.max(0, Math.min(emoji.pages.size() - 1, next));
+                goTo(next, scroll + (next - emojiPage) * getWidth());
+            } else if (up && startY >= tabsTop()) {
+                int tab = (int) (x / ((float) getWidth() / emoji.firstPage.size()));
+                goTo(emoji.firstPage.get(Math.max(0, Math.min(emoji.firstPage.size() - 1, tab))), 0);
+            } else if (up && touchedEmoji >= 0) {
+                service.type(emoji.pages.get(emojiPage).get(touchedEmoji));
+            }
+            touchedEmoji = -1;
+            invalidate();
+        }
+        return true;
     }
 
     private void openPopup() {
@@ -204,10 +410,18 @@ class KeyboardView extends View {
         float width = popup.length * 44 * dp, height = 46 * dp;
         float left = Math.max(0, Math.min(down.box.centerX() - width / 2, getWidth() - width));
         // Above the key, or below it on the top row.
-        float top = down.box.top >= height ? down.box.top - height : down.box.bottom;
+        float top = down.box.top - height - 4 * dp;
         popupBox.set(left, top, left + width, top + height);
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         invalidate();
+    }
+
+    private static boolean isCharacter(String code) {
+        switch (code) {
+            case SHIFT: case DEL: case ENTER: case SPACE: case NUM: case ABC: case EMOJI: case SYM:
+            case "\u200C": return false;
+            default: return true;
+        }
     }
 
     private Key keyAt(float x, float y) {
@@ -253,12 +467,14 @@ class KeyboardView extends View {
         String picked = popup != null ? popup[choice] : null;
         boolean wasHeld = held;
         release();
+        if (preview != null) postDelayed(hidePreview, 70);
         if (picked != null) service.type(picked);
         else if (key != null && !wasHeld) press(key);
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (page == EMOJIS && touchEmoji(e)) return true;
         int action = e.getActionMasked();
         int i = e.getActionIndex();
         switch (action) {
@@ -268,6 +484,8 @@ class KeyboardView extends View {
                 if (down != null) finishTouch();
                 pointer = e.getPointerId(i);
                 down = keyAt(e.getX(i), e.getY(i));
+                removeCallbacks(hidePreview);
+                preview = page != EMOJIS && down != null && isCharacter(down.code) ? down : null;
                 if (down != null) postDelayed(longPress, 350);
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 invalidate();
@@ -285,6 +503,7 @@ class KeyboardView extends View {
                 if (e.getPointerId(i) == pointer) finishTouch();
                 break;
             case MotionEvent.ACTION_CANCEL:
+                preview = null;
                 release();
                 break;
         }

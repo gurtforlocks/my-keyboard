@@ -21,6 +21,19 @@ public class KeyboardService extends InputMethodService {
         if (view != null) view.reset();
     }
 
+    // The strip used by letter previews stays see-through and does not push the app up.
+    @Override
+    public void onComputeInsets(Insets out) {
+        super.onComputeInsets(out);
+        if (view == null || !view.isShown()) return;
+        int[] at = new int[2];
+        view.getLocationInWindow(at);
+        int top = at[1] + Math.round(view.headroom);
+        out.contentTopInsets = top;
+        out.visibleTopInsets = top;
+        out.touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE;
+    }
+
     @Override
     public boolean onEvaluateFullscreenMode() {
         return false;

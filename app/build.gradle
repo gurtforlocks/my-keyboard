@@ -6,8 +6,14 @@ android {
         applicationId 'com.gurt.keyboard'
         minSdk 23
         targetSdk 34
-        versionCode 1
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
         versionName '1.0'
+    }
+    signingConfigs {
+        debug {
+            def saved = file("${System.getProperty('user.home')}/keyboard.keystore")
+            if (saved.exists()) storeFile saved
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
