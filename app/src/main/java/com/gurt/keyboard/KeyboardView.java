@@ -84,7 +84,9 @@ class KeyboardView extends View {
             } else if (down.code.equals(SPACE)) {
                 held = true;
                 english = !english;
+                shift = caps = false;
                 show(english ? ENGLISH : KURDISH);
+                updateSuggestions();
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             } else if (MORE.containsKey(down.code)) {
                 openPopup();
@@ -103,12 +105,22 @@ class KeyboardView extends View {
     private boolean onGrid, dragging;
     private ValueAnimator slide;
     private Key preview;
+    private static final float STRIP = 40;
+    private final Words englishWords, kurdishWords;
+    private List<String> suggestions = new ArrayList<>();
+    private String typed = "";
+    private int pressedWord = -1;
+    private boolean onStrip, caps;
+    private long lastShift;
 
     KeyboardView(KeyboardService service) {
         super(service);
         this.service = service;
         dp = getResources().getDisplayMetrics().density;
-        headroom = 56 * dp;
+        headroom = 24 * dp;
+        Runnable ready = () -> post(this::updateSuggestions);
+        englishWords = new Words(service, "words-en.txt", false, ready);
+        kurdishWords = new Words(service, "words-ckb.txt", true, ready);
         prefs = service.getSharedPreferences("settings", 0);
         onPrefs = (p, key) -> requestLayout();
         prefs.registerOnSharedPreferenceChangeListener(onPrefs);
@@ -117,9 +129,11 @@ class KeyboardView extends View {
     void reset() {
         release();
         shift = false;
+        caps = false;
         preview = null;
         requestLayout();
         show(english ? ENGLISH : KURDISH);
+        updateSuggestions();
     }
 
     private void show(String[][] next) {
@@ -134,7 +148,7 @@ class KeyboardView extends View {
 
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
-        setMeasuredDimension(MeasureSpec.getSize(widthSpec), Math.round(headroom + 232 * dp * prefs.getInt("height", 100) / 100f));
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), Math.round(headroom + STRIP * dp + 232 * dp * prefs.getInt("height", 100) / 100f));
     }
 
     @Override
@@ -154,8 +168,9 @@ class KeyboardView extends View {
 
     private void layoutKeys() {
         keys.clear();
-        float gap = 6 * dp, rowHeight = (getHeight() - headroom) / 4f;
-        float first = page == EMOJIS ? getHeight() - rowHeight : headroom;
+        float gap = 6 * dp, keyTop = headroom + STRIP * dp;
+        float rowHeight = (getHeight() - (page == EMOJIS ? headroom : keyTop)) / 4f;
+        float first = page == EMOJIS ? getHeight() - rowHeight : keyTop;
         for (int r = 0; r < page.length; r++) {
             float total = 0;
             for (String code : page[r]) total += weight(code);
@@ -186,7 +201,7 @@ class KeyboardView extends View {
 
     private String label(String code) {
         switch (code) {
-            case SHIFT: return "⇧";
+            case SHIFT: return "";
             case DEL: return "⌫";
             case ENTER: return enterLabel();
             case EMOJI: return "";
@@ -216,6 +231,7 @@ class KeyboardView extends View {
         else {
             paint.setColor(0xFF1A171A);
             canvas.drawRect(0, headroom, getWidth(), getHeight(), paint);
+            drawStrip(canvas);
         }
         for (Key key : keys) {
             RectF r = key.box;
@@ -227,6 +243,7 @@ class KeyboardView extends View {
             if ((key == down && key != preview) || (shift && key.code.equals(SHIFT))) color = 0xFF6A676C;
             box(canvas, r, color);
             text(canvas, s, r.centerX(), r.centerY(), s.length() > 2 ? 16 : 23, 0xFFFFFFFF);
+            if (key.code.equals(SHIFT)) drawShift(canvas, r.centerX(), r.centerY());
             if (key.code.equals(EMOJI)) drawSmiley(canvas, r.centerX(), r.centerY(), color);
             if (key.code.equals(SPACE)) {
                 text(canvas, english ? "EN" : "ک", r.right - 14 * dp, r.bottom - 10 * dp, 12, 0xFF9A979C);
@@ -243,6 +260,98 @@ class KeyboardView extends View {
         } else if (preview != null) {
             drawPreview(canvas, preview);
         }
+    }
+
+    /** Outlined arrow; filled for one capital, filled with a bar for caps lock. */
+    private void drawShift(Canvas canvas, float x, float y) {
+        float u = dp;
+        float up = caps ? 2 * u : 0;
+        Path arrow = new Path();
+        arrow.moveTo(x, y - 10 * u - up);
+        arrow.lineTo(x + 11 * u, y + u - up);
+        arrow.lineTo(x + 5 * u, y + u - up);
+        arrow.lineTo(x + 5 * u, y + 9 * u - up);
+        arrow.lineTo(x - 5 * u, y + 9 * u - up);
+        arrow.lineTo(x - 5 * u, y + u - up);
+        arrow.lineTo(x - 11 * u, y + u - up);
+        arrow.close();
+        paint.setColor(0xFFFFFFFF);
+        paint.setStrokeWidth(2.4f * u);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setStyle(shift || caps ? Paint.Style.FILL_AND_STROKE : Paint.Style.STROKE);
+        canvas.drawPath(arrow, paint);
+        paint.setStyle(Paint.Style.FILL);
+        if (caps) canvas.drawRect(x - 6 * u, y + 10 * u, x + 6 * u, y + 12.4f * u, paint);
+    }
+
+    // ---- Suggestion strip ----
+
+    void updateSuggestions() {
+        typed = service.wordBeforeCursor();
+        List<String> next = new ArrayList<>();
+        if (!typed.isEmpty()) {
+            boolean latin = typed.charAt(0) < 0x250;
+            for (String word : (latin ? englishWords : kurdishWords).startingWith(typed)) {
+                if (latin && Character.isUpperCase(typed.charAt(0))) {
+                    word = Character.toUpperCase(word.charAt(0)) + word.substring(1);
+                }
+                next.add(word);
+            }
+        }
+        suggestions = next;
+        invalidate();
+    }
+
+    /** What the strip shows: exactly what was typed, then the completions. */
+    private List<String> choices() {
+        List<String> list = new ArrayList<>();
+        if (typed.isEmpty()) return list;
+        list.add(typed);
+        for (int i = 0; i < suggestions.size() && list.size() < 3; i++) list.add(suggestions.get(i));
+        return list;
+    }
+
+    private void drawStrip(Canvas canvas) {
+        List<String> list = choices();
+        float cell = getWidth() / 3f, middle = headroom + STRIP * dp / 2;
+        if (pressedWord >= 0 && pressedWord < list.size()) {
+            box(canvas, new RectF(pressedWord * cell + 4 * dp, headroom + 4 * dp,
+                    (pressedWord + 1) * cell - 4 * dp, headroom + STRIP * dp - 2 * dp), 0xFF3D3B3E);
+        }
+        paint.setColor(0x33FFFFFF);
+        for (int i = 1; i < 3 && !list.isEmpty(); i++) {
+            canvas.drawRect(i * cell, middle - 10 * dp, i * cell + dp, middle + 10 * dp, paint);
+        }
+        for (int i = 0; i < list.size(); i++) {
+            String word = list.get(i);
+            float size = 17;
+            paint.setTextSize(size * dp);
+            float width = paint.measureText(word);
+            if (width > cell - 12 * dp) size *= (cell - 12 * dp) / width;
+            text(canvas, word, (i + .5f) * cell, middle, size, 0xFFFFFFFF);
+        }
+    }
+
+    private boolean touchStrip(MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            onStrip = e.getY() >= headroom && e.getY() < headroom + STRIP * dp;
+            if (!onStrip) return false;
+            pressedWord = Math.max(0, Math.min(2, (int) (e.getX() / (getWidth() / 3f))));
+            invalidate();
+            return true;
+        }
+        if (!onStrip) return false;
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            List<String> list = choices();
+            if (action == MotionEvent.ACTION_UP && pressedWord < list.size()) {
+                service.replaceWord(typed, list.get(pressedWord));
+            }
+            pressedWord = -1;
+            onStrip = false;
+            invalidate();
+        }
+        return true;
     }
 
     /** White grinning face with the eyes and mouth cut out in the key colour. */
@@ -464,7 +573,17 @@ class KeyboardView extends View {
 
     private void press(Key key) {
         switch (key.code) {
-            case SHIFT: shift = !shift; break;
+            case SHIFT:
+                long now = android.os.SystemClock.uptimeMillis();
+                if (caps) {
+                    caps = shift = false;
+                } else if (now - lastShift < 350) {
+                    caps = shift = true;
+                } else {
+                    shift = !shift;
+                }
+                lastShift = now;
+                break;
             case DEL: service.delete(); break;
             case ENTER: service.enter(); break;
             case SPACE: service.type(" "); break;
@@ -474,7 +593,7 @@ class KeyboardView extends View {
             case ABC: show(english ? ENGLISH : KURDISH); break;
             default:
                 service.type(page == ENGLISH ? label(key.code) : key.code);
-                shift = false;
+                shift = caps;
         }
         invalidate();
     }
@@ -491,7 +610,7 @@ class KeyboardView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (page == EMOJIS && touchEmoji(e)) return true;
+        if (page == EMOJIS ? touchEmoji(e) : touchStrip(e)) return true;
         int action = e.getActionMasked();
         int i = e.getActionIndex();
         switch (action) {

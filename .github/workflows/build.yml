@@ -29,6 +29,13 @@ jobs:
         run: |
           mkdir -p app/src/main/assets
           curl -fsSL https://unicode.org/Public/emoji/latest/emoji-test.txt -o app/src/main/assets/emoji-test.txt
+      - name: Download the word lists
+        run: |
+          cd app/src/main/assets
+          curl -fsSL https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/en/en_50k.txt -o words-en.txt
+          curl -fsSL https://raw.githubusercontent.com/plainlib/dictionaries/main/ckb.dic -o words-ckb.txt
+          wc -l words-en.txt words-ckb.txt
+          head -5 words-ckb.txt
       - run: gradle assembleDebug --no-daemon
       - name: Publish APK
         env:

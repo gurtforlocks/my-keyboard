@@ -1,6 +1,7 @@
 package com.gurt.keyboard;
 
 import android.inputmethodservice.InputMethodService;
+import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -42,6 +43,46 @@ public class KeyboardService extends InputMethodService {
     void type(String text) {
         InputConnection ic = getCurrentInputConnection();
         if (ic != null) ic.commitText(text, 1);
+    }
+
+    /** The letters just before the cursor; empty in password and no-suggestion fields. */
+    String wordBeforeCursor() {
+        InputConnection ic = getCurrentInputConnection();
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (ic == null || info == null || !allowsSuggestions(info.inputType)) return "";
+        CharSequence before = ic.getTextBeforeCursor(32, 0);
+        if (before == null) return "";
+        int start = before.length();
+        while (start > 0) {
+            char c = before.charAt(start - 1);
+            if (!Character.isLetter(c) && c != '\'' && c != '\u200C') break;
+            start--;
+        }
+        return before.subSequence(start, before.length()).toString();
+    }
+
+    private static boolean allowsSuggestions(int type) {
+        if ((type & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
+        if ((type & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return false;
+        int kind = type & InputType.TYPE_MASK_VARIATION;
+        return kind != InputType.TYPE_TEXT_VARIATION_PASSWORD
+                && kind != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                && kind != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+    }
+
+    void replaceWord(String typed, String word) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null || !typed.equals(wordBeforeCursor())) return;
+        ic.beginBatchEdit();
+        ic.deleteSurroundingText(typed.length(), 0);
+        ic.commitText(word + " ", 1);
+        ic.endBatchEdit();
+    }
+
+    @Override
+    public void onUpdateSelection(int oldStart, int oldEnd, int newStart, int newEnd, int from, int to) {
+        super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, from, to);
+        if (view != null) view.updateSuggestions();
     }
 
     void delete() {
