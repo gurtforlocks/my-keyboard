@@ -202,7 +202,7 @@ class KeyboardView extends View {
     private void layoutKeys() {
         keys.clear();
         float u = getWidth() / 1280f, gap = 17.8f * u, margin = 15 * u;
-        keyTop = headroom + STRIP * dp + extra();
+        float keyTop = headroom + STRIP * dp + extra();
         float pitch = (getHeight() - (page == EMOJIS ? headroom : keyTop)) / 4f;
         float first = page == EMOJIS ? getHeight() - pitch : keyTop;
         float keyHeight = pitch * 127 / 158;
