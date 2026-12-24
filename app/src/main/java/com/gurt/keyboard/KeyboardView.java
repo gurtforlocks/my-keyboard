@@ -330,7 +330,9 @@ class KeyboardView extends View {
         slide.start();
     }
 
-    private final Runnable emojiHold = () -> {
+    private final Runnable emojiHold = this::showTones;
+
+    private void showTones() {
         if (touchedEmoji < 0 || dragging) return;
         String picked = emoji.pages.get(emojiPage).get(touchedEmoji);
         String[] tones = emoji.tones.get(picked);
@@ -345,7 +347,7 @@ class KeyboardView extends View {
         popupBox.set(left, top, left + width, top + height);
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         invalidate();
-    };
+    }
 
     /** Returns true if the touch belongs to the emoji grid or the category tabs. */
     private boolean touchEmoji(MotionEvent e) {
