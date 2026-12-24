@@ -469,7 +469,7 @@ class KeyboardView extends View {
         String picked = popup != null ? popup[choice] : null;
         boolean wasHeld = held;
         release();
-        if (preview != null) postDelayed(hidePreview, 70);
+        if (preview != null) postDelayed(hidePreview, 130);
         if (picked != null) service.type(picked);
         else if (key != null && !wasHeld) press(key);
     }
