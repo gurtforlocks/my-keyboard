@@ -13,7 +13,6 @@ import android.graphics.Typeface;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -104,27 +103,6 @@ class KeyboardView extends View {
     private boolean onGrid, dragging;
     private ValueAnimator slide;
     private Key preview;
-    /** 0 = hidden, 1 = fully grown. */
-    private float grow;
-    private ValueAnimator pop;
-    private final Runnable hidePreview = this::fadePreview;
-
-    private void animatePreview(float to, long time) {
-        if (pop != null) pop.cancel();
-        pop = ValueAnimator.ofFloat(grow, to);
-        pop.setDuration(time);
-        pop.setInterpolator(new DecelerateInterpolator());
-        pop.addUpdateListener(a -> {
-            grow = (float) a.getAnimatedValue();
-            if (grow == 0) preview = null;
-            invalidate();
-        });
-        pop.start();
-    }
-
-    private void fadePreview() {
-        animatePreview(0, 90);
-    }
 
     KeyboardView(KeyboardService service) {
         super(service);
@@ -263,11 +241,7 @@ class KeyboardView extends View {
                 text(canvas, popup[i], left + cell / 2, popupBox.centerY(), 24, 0xFFFFFFFF);
             }
         } else if (preview != null) {
-            int saved = canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), Math.round(255 * Math.min(1, grow * 1.4f)));
-            float scale = .82f + .18f * grow;
-            canvas.scale(scale, scale, preview.box.centerX(), preview.box.bottom);
             drawPreview(canvas, preview);
-            canvas.restoreToCount(saved);
         }
     }
 
@@ -510,7 +484,7 @@ class KeyboardView extends View {
         String picked = popup != null ? popup[choice] : null;
         boolean wasHeld = held;
         release();
-        if (preview != null) postDelayed(hidePreview, 80);
+        preview = null;
         if (picked != null) service.type(picked);
         else if (key != null && !wasHeld) press(key);
     }
@@ -527,11 +501,7 @@ class KeyboardView extends View {
                 if (down != null) finishTouch();
                 pointer = e.getPointerId(i);
                 down = keyAt(e.getX(i), e.getY(i));
-                removeCallbacks(hidePreview);
                 preview = page != EMOJIS && down != null && isCharacter(down.code) ? down : null;
-                if (pop != null) pop.cancel();
-                grow = .35f;
-                if (preview != null) animatePreview(1, 70);
                 if (down != null) postDelayed(longPress, 350);
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 invalidate();
