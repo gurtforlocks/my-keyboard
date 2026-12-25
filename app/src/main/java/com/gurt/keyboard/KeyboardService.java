@@ -61,6 +61,19 @@ public class KeyboardService extends InputMethodService {
         return before.subSequence(start, before.length()).toString();
     }
 
+    /** True in password and incognito fields, where nothing should be remembered. */
+    boolean isPrivate() {
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (info == null) return true;
+        if ((info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true;
+        int kind = info.inputType & InputType.TYPE_MASK_VARIATION;
+        int type = info.inputType & InputType.TYPE_MASK_CLASS;
+        if (type == InputType.TYPE_CLASS_NUMBER) return kind == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+        return type == InputType.TYPE_CLASS_TEXT && (kind == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                || kind == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                || kind == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD);
+    }
+
     private static boolean allowsSuggestions(int type) {
         if ((type & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
         if ((type & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return false;
