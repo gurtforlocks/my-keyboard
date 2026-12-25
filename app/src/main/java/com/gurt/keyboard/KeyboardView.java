@@ -14,7 +14,7 @@ import android.graphics.Typeface;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
-import android.view.animation.DecelerateInterpolator;
+import android.view.animation.LinearInterpolator;
 import android.view.View;
 import android.widget.OverScroller;
 import java.util.ArrayList;
@@ -315,7 +315,8 @@ class KeyboardView extends View {
         progress = 0;
         slide = ValueAnimator.ofFloat(0, 1);
         slide.setDuration(250);
-        slide.setInterpolator(new DecelerateInterpolator(1.6f));
+        // Progress is plain time; the movement is eased when drawing.
+        slide.setInterpolator(new LinearInterpolator());
         slide.addUpdateListener(a -> {
             progress = (float) a.getAnimatedValue();
             if (progress >= 1) behind = incoming = null;
@@ -336,22 +337,23 @@ class KeyboardView extends View {
             return;
         }
         float distance = getHeight() - headroom;
+        float moved = 1 - (float) Math.pow(1 - progress, 3.2);
         canvas.save();
         canvas.clipRect(0, headroom, getWidth(), getHeight());
         if (opening) {
-            // The emoji panel rises from the bottom edge while the old keys fade out.
+            // The emoji panel rises a third of the way while it cross-fades with the keys.
             paint.setColor(BACKGROUND);
             canvas.drawRoundRect(new RectF(0, headroom, getWidth(), getHeight() + 20 * dp), 20 * dp, 20 * dp, paint);
             paint.setAlpha(Math.round(255 * (1 - progress)));
             canvas.drawBitmap(behind, 0, 0, paint);
-            paint.setAlpha(Math.round(255 * Math.min(1, .35f + progress)));
-            canvas.drawBitmap(incoming, 0, distance * (1 - progress), paint);
+            paint.setAlpha(Math.round(255 * progress));
+            canvas.drawBitmap(incoming, 0, distance * .32f * (1 - moved), paint);
         } else {
             // The keys are already there; the emoji panel drops off the bottom.
             drawKeyboard(canvas);
             paint.setColor(0xFF000000);
-            paint.setAlpha(Math.round(255 * (1 - progress * progress)));
-            canvas.drawBitmap(behind, 0, distance * progress, paint);
+            paint.setAlpha(Math.round(255 * (1 - moved * moved)));
+            canvas.drawBitmap(behind, 0, distance * moved, paint);
         }
         paint.setAlpha(255);
         canvas.restore();
