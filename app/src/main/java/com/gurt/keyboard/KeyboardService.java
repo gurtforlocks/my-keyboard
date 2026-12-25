@@ -26,7 +26,7 @@ public class KeyboardService extends InputMethodService {
         Window window = getWindow().getWindow();
         if (window == null) return;
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        window.setNavigationBarColor(0xFF1A171A);
+        window.setNavigationBarColor(0xFF1F1F1F);
         if (Build.VERSION.SDK_INT >= 29) window.setNavigationBarContrastEnforced(false);
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController bars = window.getInsetsController();
@@ -43,7 +43,10 @@ public class KeyboardService extends InputMethodService {
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
         darkNavigationBar();
-        if (view != null) view.reset();
+        if (view != null) {
+            view.reset();
+            autoShift();
+        }
     }
 
     // The strip used by letter previews stays see-through and does not push the app up.
@@ -119,7 +122,16 @@ public class KeyboardService extends InputMethodService {
     @Override
     public void onUpdateSelection(int oldStart, int oldEnd, int newStart, int newEnd, int from, int to) {
         super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, from, to);
-        if (view != null) view.updateSuggestions();
+        if (view != null) {
+            view.updateSuggestions();
+            autoShift();
+        }
+    }
+
+    private void autoShift() {
+        InputConnection ic = getCurrentInputConnection();
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (ic != null && info != null) view.autoShift(ic.getCursorCapsMode(info.inputType) != 0);
     }
 
     void delete() {

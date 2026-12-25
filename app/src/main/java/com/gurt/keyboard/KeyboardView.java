@@ -116,6 +116,8 @@ class KeyboardView extends View {
     /** Clear strip above the keys where the letter previews are drawn. */
     final float headroom;
     private static final int ROWS = 4;
+    private static final float PITCH = 47.7f, BOTTOM = 52;
+    private static final int BACKGROUND = 0xFF1F1F1F, KEY = 0xFF434343;
     private final SharedPreferences prefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener onPrefs;
     private EmojiData emoji;
@@ -183,7 +185,8 @@ class KeyboardView extends View {
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
         setMeasuredDimension(MeasureSpec.getSize(widthSpec), Math.round(headroom + STRIP * dp + extra()
-                        + Math.min(MeasureSpec.getSize(widthSpec), 480 * dp) * 632 / 1280f * prefs.getInt("height", 100) / 100f));
+                        + Math.min(MeasureSpec.getSize(widthSpec), 480 * dp) / 376f * (ROWS * PITCH + BOTTOM)
+                        * prefs.getInt("height", 100) / 100f));
     }
 
     @Override
@@ -199,23 +202,22 @@ class KeyboardView extends View {
     private float fixedWidth(String code, String[] row) {
         switch (code) {
             case SPACE: return 0;
-            case ENTER: return 299;
-            case NUM: case ABC:
-                return row[0].equals(code) && row.length < 6 ? 172 : 147;
-            case EMOJI: return 109;
-            case SHIFT: case SYM: return 147;
-            case DEL: return page == KURDISH ? 199 : 147;
-            default: return page == ENGLISH || page == SEARCHING ? 109 : 0;
+            case ENTER: return 87;
+            case NUM: case ABC: return row.length == 3 ? 87 : 43;
+            case SHIFT: case SYM: return 43;
+            case DEL: return page == KURDISH ? 56 : 43;
+            default: return page == ENGLISH || page == SEARCHING ? 31 : 0;
         }
     }
 
     private void layoutKeys() {
         keys.clear();
-        float u = getWidth() / 1280f, gap = 17.8f * u, margin = 15 * u;
+        float u = getWidth() / 376f, gap = 6 * u, margin = 6 * u;
         float keyTop = headroom + STRIP * dp + extra();
-        float pitch = (getHeight() - (page == EMOJIS ? headroom : keyTop)) / 4f;
+        float pitch = page == EMOJIS ? (getHeight() - headroom) / 4f
+                : (getHeight() - keyTop) * PITCH / (ROWS * PITCH + BOTTOM);
         float first = page == EMOJIS ? getHeight() - pitch : keyTop;
-        float keyHeight = pitch * 127 / 158;
+        float keyHeight = pitch * 38 / PITCH;
         for (int r = 0; r < page.length; r++) {
             String[] row = page[r];
             float used = gap * (row.length - 1);
@@ -246,18 +248,11 @@ class KeyboardView extends View {
                 x += width + gap;
             }
         }
-    }
-
-    private String enterLabel() {
-        EditorInfo info = service.getCurrentInputEditorInfo();
-        if (info == null || (info.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return "↵";
-        switch (info.imeOptions & EditorInfo.IME_MASK_ACTION) {
-            case EditorInfo.IME_ACTION_DONE: return "Done";
-            case EditorInfo.IME_ACTION_GO: return "Go";
-            case EditorInfo.IME_ACTION_SEARCH: return "Search";
-            case EditorInfo.IME_ACTION_SEND: return "Send";
-            case EditorInfo.IME_ACTION_NEXT: return "Next";
-            default: return "↵";
+        // The emoji button sits by itself under the keys.
+        if (page != EMOJIS && page != SEARCHING) {
+            Key key = new Key(EMOJI);
+            key.box.set(14 * u, first + ROWS * pitch, 58 * u, getHeight());
+            keys.add(key);
         }
     }
 
@@ -265,11 +260,9 @@ class KeyboardView extends View {
         switch (code) {
             case SHIFT: return "";
             case DEL: return "⌫";
-            case ENTER:
-                String enter = enterLabel();
-                return english && enter.equals("↵") ? "Enter" : enter;
+            case ENTER: return "";
             case EMOJI: return "";
-            case SPACE: return english || page == SEARCHING ? "space" : "";
+            case SPACE: return "";
             case ABC: return english ? "ABC" : "کورد";
             case "\u200C": return "ZWNJ";
             default: return shift && page == ENGLISH ? code.toUpperCase(java.util.Locale.ROOT) : code;
@@ -278,7 +271,7 @@ class KeyboardView extends View {
 
     private void box(Canvas canvas, RectF r, int color) {
         paint.setColor(color);
-        canvas.drawRoundRect(r, 9 * dp, 9 * dp, paint);
+        canvas.drawRoundRect(r, 6 * getWidth() / 376f, 6 * getWidth() / 376f, paint);
     }
 
     private void text(Canvas canvas, String s, float x, float y, float size, int color) {
@@ -353,8 +346,8 @@ class KeyboardView extends View {
         paint.setTypeface(english ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
         if (page == EMOJIS) drawEmoji(canvas);
         else {
-            paint.setColor(0xFF1A171A);
-            canvas.drawRect(0, headroom, getWidth(), getHeight(), paint);
+            paint.setColor(BACKGROUND);
+            canvas.drawRoundRect(new RectF(0, headroom, getWidth(), getHeight() + 20 * dp), 20 * dp, 20 * dp, paint);
             if (page == SEARCHING) drawSearch(canvas);
             else drawStrip(canvas);
         }
@@ -365,16 +358,17 @@ class KeyboardView extends View {
                         key.code.equals(DEL) ? 22 : 14, 0xFFFFFFFF);
                 continue;
             }
-            RectF shadow = new RectF(r.left, r.top + dp, r.right, r.bottom + dp);
-            box(canvas, shadow, 0xFF080708);
-            int color = 0xFF3D3B3E;
+            boolean pressed = key == down && key != preview;
+            if (key.code.equals(EMOJI)) {
+                drawSmiley(canvas, r.centerX(), r.top + 27 * getWidth() / 376f, BACKGROUND);
+                continue;
+            }
+            box(canvas, r, pressed ? 0xFF6E6E6E : KEY);
             String s = label(key.code);
-            if (key.code.equals(ENTER) && !s.equals("↵")) color = 0xFF0A84FF;
-            if ((key == down && key != preview) || (shift && key.code.equals(SHIFT))) color = 0xFF6A676C;
-            box(canvas, r, color);
-            text(canvas, s, r.centerX(), r.centerY(), s.length() > 2 ? 16 : 23, 0xFFFFFFFF);
+            float unit = Math.min(getWidth(), 480 * dp) / 376f / dp;
+            text(canvas, s, r.centerX(), r.centerY(), (s.length() > 2 ? 15 : 21) * unit, 0xFFFFFFFF);
             if (key.code.equals(SHIFT)) drawShift(canvas, r.centerX(), r.centerY());
-            if (key.code.equals(EMOJI)) drawSmiley(canvas, r.centerX(), r.centerY(), color);
+            if (key.code.equals(ENTER)) drawReturn(canvas, r.centerX(), r.centerY());
             if (key.code.equals(SPACE) && !english && page != SEARCHING) {
                 text(canvas, "ک", r.right - 14 * dp, r.bottom - 10 * dp, 12, 0xFF9A979C);
             }
@@ -431,7 +425,7 @@ class KeyboardView extends View {
 
     private void drawSearch(Canvas canvas) {
         RectF pill = new RectF(10 * dp, headroom + 4 * dp, getWidth() - CANCEL * dp, headroom + STRIP * dp - 2 * dp);
-        paint.setColor(0xFF3D3B3E);
+        paint.setColor(KEY);
         canvas.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, paint);
         drawSearchIcon(canvas, pill.left + 19 * dp, pill.centerY());
         float middle = pill.centerY();
@@ -522,7 +516,7 @@ class KeyboardView extends View {
         float cell = getWidth() / 3f, middle = headroom + STRIP * dp / 2;
         if (pressedWord >= 0 && pressedWord < list.size()) {
             box(canvas, new RectF(pressedWord * cell + 4 * dp, headroom + 4 * dp,
-                    (pressedWord + 1) * cell - 4 * dp, headroom + STRIP * dp - 2 * dp), 0xFF3D3B3E);
+                    (pressedWord + 1) * cell - 4 * dp, headroom + STRIP * dp - 2 * dp), KEY);
         }
         paint.setColor(0x33FFFFFF);
         for (int i = 1; i < 3 && !list.isEmpty(); i++) {
@@ -560,12 +554,39 @@ class KeyboardView extends View {
         return true;
     }
 
+    private void drawReturn(Canvas canvas, float x, float y) {
+        float u = dp;
+        Path p = new Path();
+        p.moveTo(x + u, y - 7 * u);
+        p.lineTo(x + 8 * u, y - 7 * u);
+        p.lineTo(x + 8 * u, y + 2 * u);
+        p.lineTo(x - 8 * u, y + 2 * u);
+        p.moveTo(x - 4 * u, y - 2.5f * u);
+        p.lineTo(x - 8.5f * u, y + 2 * u);
+        p.lineTo(x - 4 * u, y + 6.5f * u);
+        paint.setColor(0xFFFFFFFF);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.8f * u);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        canvas.drawPath(p, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    /** Turns Shift on at the start of a sentence, when the text field asks for it. */
+    void autoShift(boolean wanted) {
+        if (!english || caps || shift == wanted) return;
+        shift = wanted;
+        invalidate();
+    }
+
     /** White grinning face with the eyes and mouth cut out in the key colour. */
-    private void drawSmiley(Canvas canvas, float x, float y, int keyColor) {
-        float r = 11 * dp;
+    private void drawSmiley(Canvas canvas, float x, float y, int backColor) {
+        float r = 12 * dp;
         paint.setColor(0xFFFFFFFF);
         canvas.drawCircle(x, y, r, paint);
-        paint.setColor(keyColor | 0xFF000000);
+        paint.setColor(backColor);
         canvas.drawCircle(x - r * .34f, y - r * .28f, r * .14f, paint);
         canvas.drawCircle(x + r * .34f, y - r * .28f, r * .14f, paint);
         RectF mouth = new RectF(x - r * .62f, y - r * .52f, x + r * .62f, y + r * .68f);
@@ -599,7 +620,7 @@ class KeyboardView extends View {
         p.lineTo(r.left, stemStart);
         p.cubicTo(r.left, stemStart - .24f * h, left, headEnd + .24f * h, left, headEnd);
         p.close();
-        paint.setColor(0xFF3D3B3E);
+        paint.setColor(KEY);
         canvas.drawPath(p, paint);
         text(canvas, label(key.code), (left + right) / 2, r.top - .6f * h, 32, 0xFFFFFFFF);
     }
@@ -640,7 +661,7 @@ class KeyboardView extends View {
     private void drawEmoji(Canvas canvas) {
         // Frosted-glass look: see-through dark tint.
         RectF all = new RectF(0, headroom, getWidth(), getHeight() + 20 * dp);
-        paint.setShader(new LinearGradient(0, headroom, 0, getHeight(), 0xD0302C33, 0xEC1A171A, Shader.TileMode.CLAMP));
+        paint.setShader(new LinearGradient(0, headroom, 0, getHeight(), 0xD0303030, 0xF01F1F1F, Shader.TileMode.CLAMP));
         canvas.drawRoundRect(all, 18 * dp, 18 * dp, paint);
         paint.setShader(null);
 
@@ -903,6 +924,10 @@ class KeyboardView extends View {
     }
 
     private Key keyAt(float x, float y) {
+        if (page != EMOJIS && page != SEARCHING) {
+            Key emojiKey = keys.get(keys.size() - 1);
+            if (y > emojiKey.box.top + 6 * dp) return x < emojiKey.box.right + 10 * dp ? emojiKey : null;
+        }
         Key best = null;
         float bestDistance = Float.MAX_VALUE;
         for (Key key : keys) {
