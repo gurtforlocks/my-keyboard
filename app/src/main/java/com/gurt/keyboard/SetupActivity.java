@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -46,6 +47,12 @@ public class SetupActivity extends Activity {
         });
         box.addView(label);
         box.addView(height);
+        CheckBox learn = new CheckBox(this);
+        learn.setText("Remember the words I type");
+        learn.setChecked(prefs.getBoolean("learn", true));
+        learn.setOnCheckedChangeListener((button, checked) ->
+                prefs.edit().putBoolean("learn", checked).apply());
+        box.addView(learn);
         box.addView(test);
         setContentView(box);
     }
