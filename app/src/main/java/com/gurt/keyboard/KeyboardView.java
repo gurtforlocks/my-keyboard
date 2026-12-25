@@ -22,7 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Draws the keys and handles touches. Nothing typed is stored. */
+/** Draws the keys and handles touches. Typed words are kept on this phone only. */
 class KeyboardView extends View {
     private static final String SHIFT = "SHIFT", DEL = "DEL", ENTER = "ENTER", SPACE = "SPACE",
             NUM = "123", ABC = "ABC", EMOJI = "EMOJI", SYM = "#+=",
@@ -134,6 +134,7 @@ class KeyboardView extends View {
     private final Runnable hidePreview = () -> { preview = null; invalidate(); };
     private static final float STRIP = 40;
     private final Words englishWords, kurdishWords;
+    private final Learned learned;
     private List<String> suggestions = new ArrayList<>();
     private String typed = "";
     private int pressedWord = -1;
@@ -154,6 +155,7 @@ class KeyboardView extends View {
         Runnable ready = () -> post(this::updateSuggestions);
         englishWords = new Words(service, "words-en.txt", false, ready);
         kurdishWords = new Words(service, "words-ckb.txt", true, ready);
+        learned = new Learned(service);
         prefs = service.getSharedPreferences("settings", 0);
         onPrefs = (p, key) -> requestLayout();
         prefs.registerOnSharedPreferenceChangeListener(onPrefs);
@@ -498,26 +500,55 @@ class KeyboardView extends View {
 
     // ---- Suggestion strip ----
 
+    /** Reads the word at the cursor and builds the strip. */
     void updateSuggestions() {
+        if (service == null) return;
         typed = service.wordBeforeCursor();
         List<String> next = new ArrayList<>();
         if (!typed.isEmpty()) {
             boolean latin = typed.charAt(0) < 0x250;
-            for (String word : (latin ? englishWords : kurdishWords).startingWith(typed)) {
-                if (latin && Character.isUpperCase(typed.charAt(0))) {
-                    word = Character.toUpperCase(word.charAt(0)) + word.substring(1);
-                }
-                next.add(word);
-            }
+            boolean upper = latin && Character.isUpperCase(typed.charAt(0));
+            // Words this person types come before the words of the list.
+            addAll(next, learned.startingWith(typed, 3), typed, upper);
+            addAll(next, latin ? englishWords.startingWith(typed, 4)
+                    : kurdishWords.startingWith(typed, 4), typed, upper);
+        } else {
+            // After a space, offer the words that often come next.
+            String previous = service.previousWord();
+            if (!previous.isEmpty()) addAll(next, learned.after(previous, 3), "", false);
         }
         suggestions = next;
         invalidate();
     }
 
-    /** What the strip shows: exactly what was typed, then the completions. */
+    /** Adds up to three new words, matching the capitals of what was typed. */
+    private static void addAll(List<String> out, List<String> found, String typed, boolean upper) {
+        for (String word : found) {
+            if (out.size() >= 3) return;
+            if (word.isEmpty()) continue;
+            String text = upper ? Character.toUpperCase(word.charAt(0)) + word.substring(1) : word;
+            if (text.equalsIgnoreCase(typed)) continue;
+            boolean seen = false;
+            for (String other : out) seen |= other.equalsIgnoreCase(text);
+            if (!seen) out.add(text);
+        }
+    }
+
+    /** Called by the service after text went into the app. */
+    void afterType(String finished, String previous) {
+        if (finished != null && !finished.isEmpty() && service.remembers() && !service.isPrivate()) {
+            learned.add(finished, previous);
+        }
+        updateSuggestions();
+    }
+
+    /** What the strip shows: what was typed, then the completions, or the next words. */
     private List<String> choices() {
         List<String> list = new ArrayList<>();
-        if (typed.isEmpty()) return list;
+        if (typed.isEmpty()) {
+            list.addAll(suggestions);
+            return list;
+        }
         list.add(typed);
         for (int i = 0; i < suggestions.size() && list.size() < 3; i++) list.add(suggestions.get(i));
         return list;
@@ -557,7 +588,9 @@ class KeyboardView extends View {
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             List<String> list = choices();
             if (action == MotionEvent.ACTION_UP && pressedWord < list.size()) {
-                service.replaceWord(typed, list.get(pressedWord));
+                String pick = list.get(pressedWord);
+                if (typed.isEmpty()) service.type(pick + " ");
+                else service.replaceWord(typed, pick);
             }
             pressedWord = -1;
             onStrip = false;

@@ -66,25 +66,61 @@ public class KeyboardService extends InputMethodService {
         return false;
     }
 
+    /** Puts text into the app and moves the strip on. */
     void type(String text) {
         InputConnection ic = getCurrentInputConnection();
-        if (ic != null) ic.commitText(text, 1);
+        if (ic == null) return;
+        String finished = null, previous = null;
+        if (text.equals(" ") || text.equals("\n")) {
+            finished = wordBeforeCursor();
+            if (!finished.isEmpty()) previous = previousWord(finished);
+        }
+        ic.commitText(text, 1);
+        if (view != null) view.afterType(finished, previous);
     }
 
     /** The letters just before the cursor; empty in password and no-suggestion fields. */
     String wordBeforeCursor() {
+        CharSequence before = textBeforeCursor();
+        return before == null ? "" : lastWord(before, before.length());
+    }
+
+    /** The last finished word before the cursor, for the next-word row. */
+    String previousWord() {
+        CharSequence before = textBeforeCursor();
+        return before == null ? "" : lastWord(before, before.length());
+    }
+
+    /** The word typed just before the given word. */
+    private String previousWord(String finished) {
+        CharSequence before = textBeforeCursor();
+        if (before == null) return "";
+        return lastWord(before, before.length() - finished.length());
+    }
+
+    private CharSequence textBeforeCursor() {
         InputConnection ic = getCurrentInputConnection();
         EditorInfo info = getCurrentInputEditorInfo();
-        if (ic == null || info == null || !allowsSuggestions(info.inputType)) return "";
-        CharSequence before = ic.getTextBeforeCursor(32, 0);
-        if (before == null) return "";
-        int start = before.length();
-        while (start > 0) {
-            char c = before.charAt(start - 1);
-            if (!Character.isLetter(c) && c != '\'' && c != '\u200C') break;
-            start--;
-        }
-        return before.subSequence(start, before.length()).toString();
+        if (ic == null || info == null || !allowsSuggestions(info.inputType)) return null;
+        return ic.getTextBeforeCursor(64, 0);
+    }
+
+    /** Reads the last run of word characters that ends before the given place. */
+    private static String lastWord(CharSequence text, int end) {
+        int stop = Math.max(0, Math.min(end, text.length()));
+        while (stop > 0 && !isWordChar(text.charAt(stop - 1))) stop--;
+        int start = stop;
+        while (start > 0 && isWordChar(text.charAt(start - 1))) start--;
+        return text.subSequence(start, stop).toString();
+    }
+
+    private static boolean isWordChar(char c) {
+        return Character.isLetter(c) || c == '\'' || c == '\u200C';
+    }
+
+    /** True when the setup screen lets the keyboard remember typed words. */
+    boolean remembers() {
+        return getSharedPreferences("settings", 0).getBoolean("learn", true);
     }
 
     /** True in password and incognito fields, where nothing should be remembered. */
@@ -109,13 +145,20 @@ public class KeyboardService extends InputMethodService {
                 && kind != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
     }
 
+    /** Puts the chosen word in place of the word at the cursor. */
     void replaceWord(String typed, String word) {
         InputConnection ic = getCurrentInputConnection();
-        if (ic == null || !typed.equals(wordBeforeCursor())) return;
+        if (ic == null) return;
+        // The app may have moved on since the strip was drawn, so read the
+        // word again and use its real length.
+        String current = wordBeforeCursor();
+        int count = current.isEmpty() ? typed.length() : current.length();
+        if (count == 0) return;
         ic.beginBatchEdit();
-        ic.deleteSurroundingText(typed.length(), 0);
+        ic.deleteSurroundingText(count, 0);
         ic.commitText(word + " ", 1);
         ic.endBatchEdit();
+        if (view != null) view.afterType(word, null);
     }
 
     @Override
@@ -128,6 +171,7 @@ public class KeyboardService extends InputMethodService {
 
     void delete() {
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+        if (view != null) view.post(view::updateSuggestions);
     }
 
     void enter() {
