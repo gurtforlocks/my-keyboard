@@ -1,6 +1,8 @@
 package com.gurt.keyboard;
 
 import android.content.SharedPreferences;
+import android.animation.ValueAnimator;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Path;
@@ -12,6 +14,7 @@ import android.graphics.Typeface;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
+import android.view.animation.DecelerateInterpolator;
 import android.view.View;
 import android.widget.OverScroller;
 import java.util.ArrayList;
@@ -164,11 +167,16 @@ class KeyboardView extends View {
     private void show(String[][] next) {
         if (next == EMOJIS && emoji == null) emoji = new EmojiData(getContext());
         preview = null;
+        stopSlide();
+        boolean open = next == EMOJIS && page != EMOJIS && page != SEARCHING;
+        boolean close = page == EMOJIS && next != EMOJIS && next != SEARCHING;
+        Bitmap from = (open || close) && getWidth() > 0 && isShown() ? snapshot() : null;
         scroll = 0;
         scroller.forceFinished(true);
         page = next;
         requestLayout();
         layoutKeys();
+        if (from != null) startSlide(from, open);
         invalidate();
     }
 
@@ -280,8 +288,68 @@ class KeyboardView extends View {
         canvas.drawText(s, x, y - (paint.ascent() + paint.descent()) / 2, paint);
     }
 
+    // ---- Emoji panel slide ----
+
+    private Bitmap behind;       // picture of the screen we are leaving
+    private boolean opening;
+    private float progress = 1;
+    private ValueAnimator slide;
+
+    private Bitmap snapshot() {
+        Bitmap picture = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+        drawKeyboard(new Canvas(picture));
+        return picture;
+    }
+
+    private void startSlide(Bitmap from, boolean open) {
+        behind = from;
+        opening = open;
+        progress = 0;
+        slide = ValueAnimator.ofFloat(0, 1);
+        slide.setDuration(280);
+        slide.setInterpolator(new DecelerateInterpolator(1.6f));
+        slide.addUpdateListener(a -> {
+            progress = (float) a.getAnimatedValue();
+            if (progress >= 1) behind = null;
+            invalidate();
+        });
+        slide.start();
+    }
+
+    private void stopSlide() {
+        if (slide != null) slide.cancel();
+        behind = null;
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
+        if (behind == null) {
+            drawKeyboard(canvas);
+            return;
+        }
+        float distance = getHeight() - headroom;
+        canvas.save();
+        canvas.clipRect(0, headroom, getWidth(), getHeight());
+        if (opening) {
+            // The old keys fade out while the emoji panel slides up and fades in.
+            paint.setAlpha(Math.round(255 * (1 - progress)));
+            canvas.drawBitmap(behind, 0, 0, paint);
+            canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), Math.round(255 * Math.min(1, .3f + progress)));
+            canvas.translate(0, distance * (1 - progress));
+            drawKeyboard(canvas);
+            canvas.restore();
+        } else {
+            // The keys are already there; the emoji panel slides down off them.
+            drawKeyboard(canvas);
+            paint.setColor(0xFF000000);
+            paint.setAlpha(Math.round(255 * (1 - progress)));
+            canvas.drawBitmap(behind, 0, distance * progress, paint);
+        }
+        paint.setAlpha(255);
+        canvas.restore();
+    }
+
+    private void drawKeyboard(Canvas canvas) {
         paint.setTypeface(english ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
         if (page == EMOJIS) drawEmoji(canvas);
         else {
