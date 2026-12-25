@@ -697,7 +697,7 @@ class KeyboardView extends View {
         canvas.drawText("Search Emoji", pill.left + 38 * dp, pill.centerY() - (paint.ascent() + paint.descent()) / 2, paint);
 
         float cellW = cellW(), cellH = cellH();
-        float size = Math.min(cellW, cellH) * .76f / dp;
+        float size = Math.min(getWidth() * .075f, cellH * .76f) / dp;
         canvas.save();
         canvas.clipRect(0, gridTop(), getWidth(), gridBottom());
         float x = GAP * cellW / 2 - scroll;
