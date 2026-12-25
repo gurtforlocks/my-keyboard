@@ -45,7 +45,6 @@ public class KeyboardService extends InputMethodService {
         darkNavigationBar();
         if (view != null) {
             view.reset();
-            autoShift();
         }
     }
 
@@ -124,14 +123,7 @@ public class KeyboardService extends InputMethodService {
         super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, from, to);
         if (view != null) {
             view.updateSuggestions();
-            autoShift();
         }
-    }
-
-    private void autoShift() {
-        InputConnection ic = getCurrentInputConnection();
-        EditorInfo info = getCurrentInputEditorInfo();
-        if (ic != null && info != null) view.autoShift(ic.getCursorCapsMode(info.inputType) != 0);
     }
 
     void delete() {
