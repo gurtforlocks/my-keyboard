@@ -305,7 +305,7 @@ class KeyboardView extends View {
         opening = open;
         progress = 0;
         slide = ValueAnimator.ofFloat(0, 1);
-        slide.setDuration(280);
+        slide.setDuration(180);
         slide.setInterpolator(new DecelerateInterpolator(1.6f));
         slide.addUpdateListener(a -> {
             progress = (float) a.getAnimatedValue();
@@ -331,10 +331,12 @@ class KeyboardView extends View {
         canvas.clipRect(0, headroom, getWidth(), getHeight());
         if (opening) {
             // The old keys fade out while the emoji panel slides up and fades in.
+            paint.setColor(BACKGROUND);
             paint.setAlpha(Math.round(255 * (1 - progress)));
+            canvas.drawRect(0, headroom, getWidth(), getHeight(), paint);
             canvas.drawBitmap(behind, 0, 0, paint);
             canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), Math.round(255 * Math.min(1, .3f + progress)));
-            canvas.translate(0, distance * (1 - progress));
+            canvas.translate(0, distance * .45f * (1 - progress));
             drawKeyboard(canvas);
             canvas.restore();
         } else {
