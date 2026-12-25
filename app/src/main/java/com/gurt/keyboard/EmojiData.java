@@ -93,11 +93,24 @@ class EmojiData {
     }
 
     void used(String emoji) {
-        List<String> recent = recent();
-        recent.remove(emoji);
-        recent.add(0, emoji);
-        while (recent.size() > MAX_RECENT) recent.remove(recent.size() - 1);
-        store.edit().putString("emoji", android.text.TextUtils.join(" ", recent)).apply();
+        List<String> latest = saved();
+        latest.remove(emoji);
+        latest.add(0, emoji);
+        while (latest.size() > MAX_RECENT) latest.remove(latest.size() - 1);
+        store.edit().putString("emoji", android.text.TextUtils.join(" ", latest)).apply();
+    }
+
+    /** Shows what has been used since the panel was last opened. */
+    void refreshRecent() {
+        recent().clear();
+        recent().addAll(saved());
+    }
+
+    private List<String> saved() {
+        String text = store.getString("emoji", "");
+        List<String> list = new ArrayList<>();
+        if (!text.isEmpty()) list.addAll(Arrays.asList(text.split(" ")));
+        return list;
     }
 
     /** Emojis whose English name has words starting with each typed word. */

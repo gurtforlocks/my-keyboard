@@ -173,6 +173,8 @@ class KeyboardView extends View {
         if (next == EMOJIS && emoji == null) emoji = new EmojiData(getContext());
         preview = null;
         stopSlide();
+        // Recent emojis only change when the panel is opened again.
+        if (next == EMOJIS && page != EMOJIS && !isSearch(page)) emoji.refreshRecent();
         boolean open = next == EMOJIS && page != EMOJIS && !isSearch(page);
         boolean close = page == EMOJIS && next != EMOJIS && !isSearch(next);
         Bitmap from = (open || close) && getWidth() > 0 && isShown() ? snapshot() : null;
@@ -331,10 +333,9 @@ class KeyboardView extends View {
         canvas.clipRect(0, headroom, getWidth(), getHeight());
         if (opening) {
             // The old keys fade out while the emoji panel slides up and fades in.
-            paint.setColor(BACKGROUND);
-            paint.setAlpha(Math.round(255 * (1 - progress)));
-            canvas.drawRect(0, headroom, getWidth(), getHeight(), paint);
             canvas.drawBitmap(behind, 0, 0, paint);
+            // Without this the panel is drawn see-through and flashes white.
+            paint.setAlpha(255);
             canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), Math.round(255 * Math.min(1, .3f + progress)));
             canvas.translate(0, distance * .45f * (1 - progress));
             drawKeyboard(canvas);
@@ -683,9 +684,8 @@ class KeyboardView extends View {
     private void drawEmoji(Canvas canvas) {
         // Frosted-glass look: see-through dark tint.
         RectF all = new RectF(0, headroom, getWidth(), getHeight() + 20 * dp);
-        paint.setShader(new LinearGradient(0, headroom, 0, getHeight(), 0xD0303030, 0xF01F1F1F, Shader.TileMode.CLAMP));
+        paint.setColor(BACKGROUND);
         canvas.drawRoundRect(all, 18 * dp, 18 * dp, paint);
-        paint.setShader(null);
 
         RectF pill = new RectF(10 * dp, headroom + 7 * dp, getWidth() - 10 * dp, headroom + 41 * dp);
         paint.setColor(0x2EFFFFFF);
@@ -835,12 +835,7 @@ class KeyboardView extends View {
         service.type(picked);
         // Not remembered in password or incognito fields. The grid updates next time it opens.
         if (!service.isPrivate()) {
-            boolean wasEmpty = emoji.recent().isEmpty();
-            float before = sectionWidth(0);
             emoji.used(picked);
-            float grown = sectionWidth(0) - before;
-            // Keep the grid still under the finger when the recent section grows.
-            if (wasEmpty || scroll > before) scroll += grown;
         }
         invalidate();
     }
