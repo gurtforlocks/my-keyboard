@@ -69,8 +69,11 @@ def main():
     lines = pairs()
     path = os.path.join(ASSETS, "bigrams-en.txt")
     if not lines:
-        print("no word pairs, keeping", path)
-        return 1
+        # The list in the repo is good until the next success, so a download
+        # that the build machine cannot do must not stop the build.
+        have = os.path.exists(path)
+        print("no download, keeping the list in the repo:", have)
+        return 0 if have else 1
     os.makedirs(ASSETS, exist_ok=True)
     with open(path, "w", encoding="utf-8") as out:
         out.write("\n".join(lines) + "\n")
