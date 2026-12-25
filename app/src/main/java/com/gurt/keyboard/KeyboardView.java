@@ -296,6 +296,7 @@ class KeyboardView extends View {
     // ---- Emoji panel slide ----
 
     private Bitmap behind;       // picture of the screen we are leaving
+    private Bitmap incoming;     // picture of the emoji panel while it rises
     private boolean opening;
     private float progress = 1;
     private ValueAnimator slide;
@@ -308,14 +309,16 @@ class KeyboardView extends View {
 
     private void startSlide(Bitmap from, boolean open) {
         behind = from;
+        // Drawing one picture per frame keeps the slide smooth.
+        incoming = open ? snapshot() : null;
         opening = open;
         progress = 0;
         slide = ValueAnimator.ofFloat(0, 1);
-        slide.setDuration(180);
+        slide.setDuration(250);
         slide.setInterpolator(new DecelerateInterpolator(1.6f));
         slide.addUpdateListener(a -> {
             progress = (float) a.getAnimatedValue();
-            if (progress >= 1) behind = null;
+            if (progress >= 1) behind = incoming = null;
             invalidate();
         });
         slide.start();
@@ -323,7 +326,7 @@ class KeyboardView extends View {
 
     private void stopSlide() {
         if (slide != null) slide.cancel();
-        behind = null;
+        behind = incoming = null;
     }
 
     @Override
@@ -336,19 +339,18 @@ class KeyboardView extends View {
         canvas.save();
         canvas.clipRect(0, headroom, getWidth(), getHeight());
         if (opening) {
-            // The old keys fade out while the emoji panel slides up and fades in.
+            // The emoji panel rises from the bottom edge while the old keys fade out.
+            paint.setColor(BACKGROUND);
+            canvas.drawRoundRect(new RectF(0, headroom, getWidth(), getHeight() + 20 * dp), 20 * dp, 20 * dp, paint);
+            paint.setAlpha(Math.round(255 * (1 - progress)));
             canvas.drawBitmap(behind, 0, 0, paint);
-            // Without this the panel is drawn see-through and flashes white.
-            paint.setAlpha(255);
-            canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), Math.round(255 * Math.min(1, .3f + progress)));
-            canvas.translate(0, distance * .45f * (1 - progress));
-            drawKeyboard(canvas);
-            canvas.restore();
+            paint.setAlpha(Math.round(255 * Math.min(1, .35f + progress)));
+            canvas.drawBitmap(incoming, 0, distance * (1 - progress), paint);
         } else {
-            // The keys are already there; the emoji panel slides down off them.
+            // The keys are already there; the emoji panel drops off the bottom.
             drawKeyboard(canvas);
             paint.setColor(0xFF000000);
-            paint.setAlpha(Math.round(255 * (1 - progress)));
+            paint.setAlpha(Math.round(255 * (1 - progress * progress)));
             canvas.drawBitmap(behind, 0, distance * progress, paint);
         }
         paint.setAlpha(255);
