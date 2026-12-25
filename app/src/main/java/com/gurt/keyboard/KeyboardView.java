@@ -122,6 +122,8 @@ class KeyboardView extends View {
     private boolean onPanel, dragging;
     private int touchedSection = -1, touchedIndex = -1;
     private Key preview;
+    private long previewShown;
+    private final Runnable hidePreview = () -> { preview = null; invalidate(); };
     private static final float STRIP = 40;
     private final Words englishWords, kurdishWords;
     private List<String> suggestions = new ArrayList<>();
@@ -504,29 +506,34 @@ class KeyboardView extends View {
         canvas.drawRect(x - r * .48f, y + r * .2f, x + r * .48f, y + r * .32f, paint);
     }
 
-    /** The enlarged letter that grows out of the pressed key. */
+    /** The enlarged letter: one flat bubble that flows down into the pressed key. */
     private void drawPreview(Canvas canvas, Key key) {
         RectF r = key.box;
-        float width = Math.max(r.width() * 1.5f, 48 * dp);
-        float left = Math.max(dp, Math.min(r.centerX() - width / 2, getWidth() - width - dp));
-        RectF head = new RectF(left, r.top - 52 * dp, left + width, r.top - 2 * dp);
-        Path shape = new Path();
-        shape.addRoundRect(head, 11 * dp, 11 * dp, Path.Direction.CW);
-        Path stem = new Path();
-        stem.addRoundRect(r, 9 * dp, 9 * dp, Path.Direction.CW);
-        shape.op(stem, Path.Op.UNION);
-        Path neck = new Path();
-        neck.moveTo(head.left, head.bottom - 11 * dp);
-        neck.cubicTo(head.left, head.bottom + 4 * dp, r.left, r.top - 4 * dp, r.left, r.top + 12 * dp);
-        neck.lineTo(r.right, r.top + 12 * dp);
-        neck.cubicTo(r.right, r.top - 4 * dp, head.right, head.bottom + 4 * dp, head.right, head.bottom - 11 * dp);
-        neck.close();
-        shape.op(neck, Path.Op.UNION);
-        paint.setColor(0xFF5A575C);
-        paint.setShadowLayer(6 * dp, 0, 2 * dp, 0x80000000);
-        canvas.drawPath(shape, paint);
-        paint.clearShadowLayer();
-        text(canvas, label(key.code), head.centerX(), head.centerY(), 32, 0xFFFFFFFF);
+        float w = r.width(), h = r.height();
+        float headWidth = w * 1.65f;
+        float left = Math.max(dp, Math.min(r.centerX() - headWidth / 2, getWidth() - headWidth - dp));
+        float right = left + headWidth;
+        float top = r.top - 1.08f * h;
+        float headEnd = r.top - .28f * h, stemStart = r.top + .2f * h;
+        float round = Math.min(w * .3f, 12 * dp), foot = 14 * r.width() / 109f;
+
+        Path p = new Path();
+        p.moveTo(left, top + round);
+        p.quadTo(left, top, left + round, top);
+        p.lineTo(right - round, top);
+        p.quadTo(right, top, right, top + round);
+        p.lineTo(right, headEnd);
+        p.cubicTo(right, headEnd + .24f * h, r.right, stemStart - .24f * h, r.right, stemStart);
+        p.lineTo(r.right, r.bottom - foot);
+        p.quadTo(r.right, r.bottom, r.right - foot, r.bottom);
+        p.lineTo(r.left + foot, r.bottom);
+        p.quadTo(r.left, r.bottom, r.left, r.bottom - foot);
+        p.lineTo(r.left, stemStart);
+        p.cubicTo(r.left, stemStart - .24f * h, left, headEnd + .24f * h, left, headEnd);
+        p.close();
+        paint.setColor(0xFF3D3B3E);
+        canvas.drawPath(p, paint);
+        text(canvas, label(key.code), (left + right) / 2, r.top - .6f * h, 32, 0xFFFFFFFF);
     }
 
     // ---- Emoji page: search pill, one long grid, icon bar ----
@@ -888,7 +895,7 @@ class KeyboardView extends View {
         String picked = popup != null ? popup[choice] : null;
         boolean wasHeld = held;
         release();
-        preview = null;
+        postDelayed(hidePreview, Math.max(0, previewShown + 60 - android.os.SystemClock.uptimeMillis()));
         if (picked != null) service.type(picked);
         else if (key != null && !wasHeld) press(key);
     }
@@ -905,7 +912,9 @@ class KeyboardView extends View {
                 if (down != null) finishTouch();
                 pointer = e.getPointerId(i);
                 down = keyAt(e.getX(i), e.getY(i));
+                removeCallbacks(hidePreview);
                 preview = page != EMOJIS && down != null && isCharacter(down.code) ? down : null;
+                previewShown = android.os.SystemClock.uptimeMillis();
                 if (down != null) postDelayed(longPress, 350);
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 invalidate();
