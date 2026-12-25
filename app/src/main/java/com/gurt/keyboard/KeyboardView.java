@@ -135,6 +135,7 @@ class KeyboardView extends View {
     private static final float STRIP = 40;
     private final Words englishWords, kurdishWords;
     private final Learned learned;
+    private final Bigrams bigrams;
     private List<String> suggestions = new ArrayList<>();
     private String typed = "";
     private int pressedWord = -1;
@@ -156,6 +157,7 @@ class KeyboardView extends View {
         englishWords = new Words(service, "words-en.txt", false, ready);
         kurdishWords = new Words(service, "words-ckb.txt", true, ready);
         learned = new Learned(service);
+        bigrams = new Bigrams(service, "bigrams-en.txt");
         prefs = service.getSharedPreferences("settings", 0);
         onPrefs = (p, key) -> requestLayout();
         prefs.registerOnSharedPreferenceChangeListener(onPrefs);
@@ -513,9 +515,13 @@ class KeyboardView extends View {
             addAll(next, latin ? englishWords.startingWith(typed, 4)
                     : kurdishWords.startingWith(typed, 4), typed, upper);
         } else {
-            // After a space, offer the words that often come next.
+            // After a space, offer the words that often come next: first the
+            // ones this person types, then the common English pairs.
             String previous = service.previousWord();
-            if (!previous.isEmpty()) addAll(next, learned.after(previous, 3), "", false);
+            if (!previous.isEmpty()) {
+                addAll(next, learned.after(previous, 3), "", false);
+                if (previous.charAt(0) < 0x250) addAll(next, bigrams.after(previous, 3), "", false);
+            }
         }
         suggestions = next;
         invalidate();

@@ -36,6 +36,8 @@ jobs:
           wc -l app/src/main/assets/words-ckb.txt
       - name: Build the English word list
         run: python3 tools/build-wordlist.py
+      - name: Build the English word pairs
+        run: python3 tools/build-bigrams.py
       - run: gradle assembleDebug --no-daemon
       - name: Publish APK
         env:
