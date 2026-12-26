@@ -2,6 +2,8 @@ package com.gurt.keyboard;
 
 import android.content.SharedPreferences;
 import android.animation.ValueAnimator;
+import android.content.Context;
+import android.media.AudioManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
@@ -20,9 +22,10 @@ import android.widget.OverScroller;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
-/** Draws the keys and handles touches. Typed words are kept on this phone only. */
+/** Draws the keys and handles touches. Nothing that is typed is saved. */
 class KeyboardView extends View {
     private static final String SHIFT = "SHIFT", DEL = "DEL", ENTER = "ENTER", SPACE = "SPACE",
             NUM = "123", ABC = "ABC", EMOJI = "EMOJI", SYM = "#+=",
@@ -58,6 +61,12 @@ class KeyboardView extends View {
             SYMBOLS[0], SYMBOLS[1], {NUM, ".", ",", "?", "!", "'", DEL}, SYMBOLS[3]};
 
     private static final String[][] EMOJIS = {{ABC, DEL}};
+    private static final String[][] CLIPBOARD = {{ABC, DEL}};
+
+    /** The full-height pages with a bar at the bottom. */
+    private static boolean isPanel(String[][] p) {
+        return p == EMOJIS || p == CLIPBOARD;
+    }
     private static final String[][] SEARCHING = {ENGLISH[0], ENGLISH[1], ENGLISH[2], ENGLISH[3]};
     private static final String[][] SEARCH_NUMBERS = {NUMBERS_EN[0], NUMBERS_EN[1],
             {".", ",", "?", "!", "'", DEL}, {ABC, SPACE, ENTER}};
@@ -103,14 +112,14 @@ class KeyboardView extends View {
                 else service.delete();
                 held = true;
                 postDelayed(this, 60);
-            } else if (down.code.equals(SPACE) && !isSearch(page)) {
+            } else if (down.code.equals(SPACE) && !isSearch(page) && prefs.getBoolean("holdSpace", true)) {
                 held = true;
                 english = !english;
                 shift = caps = false;
                 show(english ? ENGLISH : KURDISH);
                 updateSuggestions();
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            } else if (MORE.containsKey(down.code) && !isSearch(page)) {
+                buzz(HapticFeedbackConstants.LONG_PRESS);
+            } else if (MORE.containsKey(down.code) && !isSearch(page) && prefs.getBoolean("accents", true)) {
                 openPopup();
             }
         }
@@ -135,7 +144,6 @@ class KeyboardView extends View {
     private final Runnable hidePreview = () -> { preview = null; invalidate(); };
     private static final float STRIP = 40;
     private final Words englishWords, kurdishWords;
-    private final Learned learned;
     private final Bigrams bigrams;
     private List<String> suggestions = new ArrayList<>();
     private String typed = "";
@@ -157,7 +165,6 @@ class KeyboardView extends View {
         Runnable ready = () -> post(this::updateSuggestions);
         englishWords = new Words(service, "words-en.txt", false, ready);
         kurdishWords = new Words(service, "words-ckb.txt", true, ready);
-        learned = new Learned(service);
         bigrams = new Bigrams(service, "bigrams-en.txt");
         new Thread(() -> preloaded = new EmojiData(service), "emoji").start();
         prefs = service.getSharedPreferences("settings", 0);
@@ -181,10 +188,13 @@ class KeyboardView extends View {
         stopSlide();
         // Recent emojis only change when the panel is opened again.
         if (next == EMOJIS && page != EMOJIS && !isSearch(page)) emoji.refreshRecent();
-        boolean open = next == EMOJIS && page != EMOJIS && !isSearch(page);
-        boolean close = page == EMOJIS && next != EMOJIS && !isSearch(next);
+        boolean open = isPanel(next) && !isPanel(page) && !isSearch(page);
+        boolean close = isPanel(page) && !isPanel(next) && !isSearch(next);
         Bitmap from = (open || close) && getWidth() > 0 && isShown() ? snapshot(0) : null;
         scroll = 0;
+        clipScroll = 0;
+        clipRow = -1;
+        onClips = false;
         scroller.forceFinished(true);
         page = next;
         requestLayout();
@@ -225,9 +235,9 @@ class KeyboardView extends View {
         keys.clear();
         float u = getWidth() / 376f, gap = 6 * u, margin = 6 * u;
         float keyTop = headroom + STRIP * dp + extra();
-        float pitch = page == EMOJIS ? (getHeight() - headroom) / 4f
+        float pitch = isPanel(page) ? (getHeight() - headroom) / 4f
                 : (getHeight() - keyTop) * PITCH / (ROWS * PITCH + BOTTOM);
-        float first = page == EMOJIS ? getHeight() - pitch : keyTop;
+        float first = isPanel(page) ? getHeight() - pitch : keyTop;
         float keyHeight = pitch * 38 / PITCH;
         for (int r = 0; r < page.length; r++) {
             String[] row = page[r];
@@ -251,7 +261,7 @@ class KeyboardView extends View {
                 if (row[0].equals(SHIFT) && i == row.length - 1) left = getWidth() - margin - width;
                 Key key = new Key(row[i]);
                 key.box.set(left, top, left + width, top + keyHeight);
-                if (page == EMOJIS) {
+                if (isPanel(page)) {
                     float edge = i == 0 ? 0 : getWidth() - 56 * dp;
                     key.box.set(edge, getHeight() - BAR * dp, edge + 56 * dp, getHeight());
                 }
@@ -260,7 +270,7 @@ class KeyboardView extends View {
             }
         }
         // Emoji and language buttons sit under the keys.
-        if (page != EMOJIS) {
+        if (!isPanel(page)) {
             Key smiley = new Key(EMOJI);
             smiley.box.set(14 * u, first + ROWS * pitch, 58 * u, getHeight());
             keys.add(smiley);
@@ -415,6 +425,7 @@ class KeyboardView extends View {
     private void drawKeyboard(Canvas canvas) {
         paint.setTypeface(english ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
         if (page == EMOJIS) drawEmoji(canvas);
+        else if (page == CLIPBOARD) drawClips(canvas);
         else {
             paint.setColor(BACKGROUND);
             canvas.drawRoundRect(new RectF(0, headroom, getWidth(), getHeight() + 20 * dp), 20 * dp, 20 * dp, paint);
@@ -423,7 +434,7 @@ class KeyboardView extends View {
         }
         for (Key key : keys) {
             RectF r = key.box;
-            if (page == EMOJIS) {
+            if (isPanel(page)) {
                 text(canvas, key.code.equals(DEL) ? "⌫" : label(key.code), r.centerX(), r.centerY(),
                         key.code.equals(DEL) ? 22 : 14, 0xFFFFFFFF);
                 continue;
@@ -557,6 +568,102 @@ class KeyboardView extends View {
         return true;
     }
 
+    // ---- Clipboard panel ----
+
+    private static final float CLIP_BUTTON = 42, HEAD = 40, ROW = 48;
+    private static final int ON_CLIP = -2;
+    private float clipScroll, clipStartScroll, clipStartY;
+    private int clipRow = -1;
+    private boolean onClips, clipDragged;
+
+    private void drawClipIcon(Canvas canvas, float x, float y) {
+        paint.setColor(0xFFFFFFFF);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.6f * dp);
+        canvas.drawRoundRect(new RectF(x - 7 * dp, y - 8 * dp, x + 7 * dp, y + 10 * dp), 2 * dp, 2 * dp, paint);
+        paint.setStyle(Paint.Style.FILL);
+        canvas.drawRoundRect(new RectF(x - 3.5f * dp, y - 11 * dp, x + 3.5f * dp, y - 6 * dp), dp, dp, paint);
+    }
+
+    private float clipTop() { return headroom + HEAD * dp; }
+    private float clipBottom() { return getHeight() - BAR * dp; }
+
+    private void drawClips(Canvas canvas) {
+        paint.setColor(BACKGROUND);
+        canvas.drawRoundRect(new RectF(0, headroom, getWidth(), getHeight() + 20 * dp), 20 * dp, 20 * dp, paint);
+        float head = headroom + HEAD * dp / 2 + 2 * dp;
+        text(canvas, "Clipboard", getWidth() / 2f, head, 16, 0xFFFFFFFF);
+        List<String> clips = service.clips.items();
+        if (clips.isEmpty()) {
+            text(canvas, "Copy some text and it shows up here",
+                    getWidth() / 2f, (clipTop() + clipBottom()) / 2, 14, 0xFF9A979C);
+            return;
+        }
+        text(canvas, "Clear", getWidth() - 36 * dp, head, 15, 0xFF0A84FF);
+        canvas.save();
+        canvas.clipRect(0, clipTop(), getWidth(), clipBottom());
+        for (int i = 0; i < clips.size(); i++) {
+            float top = clipTop() + i * ROW * dp - clipScroll;
+            box(canvas, new RectF(10 * dp, top + 3 * dp, getWidth() - 10 * dp, top + (ROW - 3) * dp),
+                    i == clipRow ? 0xFF6E6E6E : KEY);
+            // One line for each, cut off with dots when it is long.
+            String line = clips.get(i).substring(0, Math.min(200, clips.get(i).length()))
+                    .replace('\n', ' ').trim();
+            paint.setTextSize(15 * dp);
+            paint.setTextAlign(Paint.Align.LEFT);
+            paint.setColor(0xFFFFFFFF);
+            float room = getWidth() - 44 * dp;
+            if (paint.measureText(line) > room) {
+                line = line.substring(0, paint.breakText(line, true, room - paint.measureText("…"), null)) + "…";
+            }
+            canvas.drawText(line, 22 * dp, top + ROW * dp / 2 - (paint.ascent() + paint.descent()) / 2, paint);
+        }
+        canvas.restore();
+    }
+
+    private boolean touchClips(MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            onClips = e.getY() >= headroom && e.getY() < clipBottom();
+            if (!onClips) return false;
+            clipStartY = e.getY();
+            clipStartScroll = clipScroll;
+            clipDragged = false;
+            int row = (int) ((e.getY() - clipTop() + clipScroll) / (ROW * dp));
+            clipRow = e.getY() >= clipTop() && row < service.clips.items().size() ? row : -1;
+            invalidate();
+            return true;
+        }
+        if (!onClips) return false;
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (Math.abs(e.getY() - clipStartY) > 8 * dp) {
+                clipDragged = true;
+                clipRow = -1;
+            }
+            if (clipDragged) {
+                float max = Math.max(0, service.clips.items().size() * ROW * dp - (clipBottom() - clipTop()));
+                clipScroll = Math.max(0, Math.min(max, clipStartScroll - (e.getY() - clipStartY)));
+                invalidate();
+            }
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            boolean tap = action == MotionEvent.ACTION_UP && !clipDragged;
+            List<String> clips = service.clips.items();
+            if (tap && clipStartY < clipTop() && e.getX() > getWidth() - 72 * dp) {
+                Clips.clear(getContext());
+                clipScroll = 0;
+            } else if (tap && clipRow >= 0 && clipRow < clips.size()) {
+                service.paste(clips.get(clipRow));
+                buzz(HapticFeedbackConstants.KEYBOARD_TAP);
+                show(english ? ENGLISH : KURDISH);
+                updateSuggestions();
+            }
+            clipRow = -1;
+            onClips = false;
+            invalidate();
+        }
+        return true;
+    }
+
     // ---- Suggestion strip ----
 
     /** Reads the word at the cursor and builds the strip. */
@@ -564,45 +671,35 @@ class KeyboardView extends View {
         if (service == null) return;
         typed = service.wordBeforeCursor();
         List<String> next = new ArrayList<>();
-        if (!typed.isEmpty()) {
-            boolean latin = typed.charAt(0) < 0x250;
-            boolean upper = latin && Character.isUpperCase(typed.charAt(0));
-            // Words this person types come before the words of the list.
-            addAll(next, learned.startingWith(typed, 3), typed, upper);
-            addAll(next, latin ? englishWords.startingWith(typed, 4)
-                    : kurdishWords.startingWith(typed, 4), typed, upper);
+        if (!prefs.getBoolean("suggest", true)) {
+            typed = "";
+        } else if (!typed.isEmpty()) {
+            if (typed.charAt(0) < 0x250) {
+                String previous = service.wordBefore(typed);
+                List<String> likely = previous.isEmpty() ? new ArrayList<>() : bigrams.after(previous, 4);
+                boolean first = Character.isUpperCase(typed.charAt(0));
+                boolean all = typed.length() > 1 && typed.equals(typed.toUpperCase(Locale.ROOT));
+                for (String word : englishWords.english(typed, likely, 2)) {
+                    if (all) word = word.toUpperCase(Locale.ROOT);
+                    else if (first) word = capital(word);
+                    if (!word.equals(typed) && !next.contains(word)) next.add(word);
+                }
+            } else {
+                for (String word : kurdishWords.startingWith(typed, 2)) next.add(word);
+            }
         } else {
-            // After a space, offer the words that often come next: first the
-            // ones this person types, then the common English pairs.
+            // After a space, offer the words that often come next.
             String previous = service.previousWord();
-            if (!previous.isEmpty()) {
-                addAll(next, learned.after(previous, 3), "", false);
-                if (previous.charAt(0) < 0x250) addAll(next, bigrams.after(previous, 3), "", false);
+            if (!previous.isEmpty() && previous.charAt(0) < 0x250) {
+                for (String word : bigrams.after(previous, 3)) next.add(word.equals("i") ? "I" : word);
             }
         }
         suggestions = next;
         invalidate();
     }
 
-    /** Adds up to three new words, matching the capitals of what was typed. */
-    private static void addAll(List<String> out, List<String> found, String typed, boolean upper) {
-        for (String word : found) {
-            if (out.size() >= 3) return;
-            if (word.isEmpty()) continue;
-            String text = upper ? Character.toUpperCase(word.charAt(0)) + word.substring(1) : word;
-            if (text.equalsIgnoreCase(typed)) continue;
-            boolean seen = false;
-            for (String other : out) seen |= other.equalsIgnoreCase(text);
-            if (!seen) out.add(text);
-        }
-    }
-
-    /** Called by the service after text went into the app. */
-    void afterType(String finished, String previous) {
-        if (finished != null && !finished.isEmpty() && service.remembers() && !service.isPrivate()) {
-            learned.add(finished, previous);
-        }
-        updateSuggestions();
+    private static String capital(String word) {
+        return Character.toUpperCase(word.charAt(0)) + word.substring(1);
     }
 
     /** What the strip shows: what was typed, then the completions, or the next words. */
@@ -619,14 +716,19 @@ class KeyboardView extends View {
 
     private void drawStrip(Canvas canvas) {
         List<String> list = choices();
-        float cell = getWidth() / 3f, middle = headroom + STRIP * dp / 2;
+        float left = CLIP_BUTTON * dp;
+        float cell = (getWidth() - left) / 3f, middle = headroom + STRIP * dp / 2;
+        if (pressedWord == ON_CLIP) {
+            box(canvas, new RectF(4 * dp, headroom + 4 * dp, left - 2 * dp, headroom + STRIP * dp - 2 * dp), KEY);
+        }
+        drawClipIcon(canvas, left / 2, middle);
         if (pressedWord >= 0 && pressedWord < list.size()) {
-            box(canvas, new RectF(pressedWord * cell + 4 * dp, headroom + 4 * dp,
-                    (pressedWord + 1) * cell - 4 * dp, headroom + STRIP * dp - 2 * dp), KEY);
+            box(canvas, new RectF(left + pressedWord * cell + 4 * dp, headroom + 4 * dp,
+                    left + (pressedWord + 1) * cell - 4 * dp, headroom + STRIP * dp - 2 * dp), KEY);
         }
         paint.setColor(0x33FFFFFF);
         for (int i = 1; i < 3 && !list.isEmpty(); i++) {
-            canvas.drawRect(i * cell, middle - 10 * dp, i * cell + dp, middle + 10 * dp, paint);
+            canvas.drawRect(left + i * cell, middle - 10 * dp, left + i * cell + dp, middle + 10 * dp, paint);
         }
         for (int i = 0; i < list.size(); i++) {
             String word = list.get(i);
@@ -634,7 +736,7 @@ class KeyboardView extends View {
             paint.setTextSize(size * dp);
             float width = paint.measureText(word);
             if (width > cell - 12 * dp) size *= (cell - 12 * dp) / width;
-            text(canvas, word, (i + .5f) * cell, middle, size, 0xFFFFFFFF);
+            text(canvas, word, left + (i + .5f) * cell, middle, size, 0xFFFFFFFF);
         }
     }
 
@@ -643,14 +745,19 @@ class KeyboardView extends View {
         if (action == MotionEvent.ACTION_DOWN) {
             onStrip = e.getY() >= headroom && e.getY() < headroom + STRIP * dp;
             if (!onStrip) return false;
-            pressedWord = Math.max(0, Math.min(2, (int) (e.getX() / (getWidth() / 3f))));
+            float left = CLIP_BUTTON * dp;
+            pressedWord = e.getX() < left ? ON_CLIP
+                    : Math.min(2, (int) ((e.getX() - left) / ((getWidth() - left) / 3f)));
             invalidate();
             return true;
         }
         if (!onStrip) return false;
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             List<String> list = choices();
-            if (action == MotionEvent.ACTION_UP && pressedWord < list.size()) {
+            if (action == MotionEvent.ACTION_UP && pressedWord == ON_CLIP) {
+                buzz(HapticFeedbackConstants.KEYBOARD_TAP);
+                show(CLIPBOARD);
+            } else if (action == MotionEvent.ACTION_UP && pressedWord >= 0 && pressedWord < list.size()) {
                 String pick = list.get(pressedWord);
                 if (typed.isEmpty()) service.type(pick + " ");
                 else service.replaceWord(typed, pick);
@@ -948,7 +1055,7 @@ class KeyboardView extends View {
         float left = Math.max(0, Math.min(startX - width / 2, getWidth() - width));
         float top = Math.max(headroom, startY - height - 16 * dp);
         popupBox.set(left, top, left + width, top + height);
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        buzz(HapticFeedbackConstants.LONG_PRESS);
         invalidate();
     }
 
@@ -1024,7 +1131,7 @@ class KeyboardView extends View {
         // Above the key, or below it on the top row.
         float top = down.box.top - height - 4 * dp;
         popupBox.set(left, top, left + width, top + height);
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        buzz(HapticFeedbackConstants.LONG_PRESS);
         invalidate();
     }
 
@@ -1037,7 +1144,7 @@ class KeyboardView extends View {
     }
 
     private Key keyAt(float x, float y) {
-        if (page != EMOJIS) {
+        if (!isPanel(page)) {
             Key smiley = keys.get(keys.size() - 2), globe = keys.get(keys.size() - 1);
             if (y > smiley.box.top + 6 * dp) {
                 if (x < smiley.box.right + 10 * dp) return smiley;
@@ -1062,6 +1169,20 @@ class KeyboardView extends View {
         held = false;
         pointer = -1;
         invalidate();
+    }
+
+    private void buzz(int kind) {
+        if (prefs.getBoolean("vibrate", true)) performHapticFeedback(kind);
+    }
+
+    private void click(String code) {
+        if (!prefs.getBoolean("sound", false)) return;
+        AudioManager audio = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        int sound = code.equals(DEL) ? AudioManager.FX_KEYPRESS_DELETE
+                : code.equals(SPACE) ? AudioManager.FX_KEYPRESS_SPACEBAR
+                : code.equals(ENTER) ? AudioManager.FX_KEYPRESS_RETURN
+                : AudioManager.FX_KEYPRESS_STANDARD;
+        audio.playSoundEffect(sound, .5f);
     }
 
     private void press(Key key) {
@@ -1094,7 +1215,7 @@ class KeyboardView extends View {
                 break;
             case DEL: service.delete(); break;
             case ENTER: service.enter(); break;
-            case SPACE: service.type(" "); break;
+            case SPACE: service.space(); break;
             case GLOBE: switchLanguage(); break;
             case NUM: show(english ? NUMBERS_EN : NUMBERS); break;
             case SYM: show(english ? SYMBOLS_EN : SYMBOLS); break;
@@ -1119,7 +1240,8 @@ class KeyboardView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (page == EMOJIS ? touchEmoji(e) : isSearch(page) ? touchSearch(e) : touchStrip(e)) return true;
+        if (page == EMOJIS ? touchEmoji(e) : page == CLIPBOARD ? touchClips(e)
+                : isSearch(page) ? touchSearch(e) : touchStrip(e)) return true;
         int action = e.getActionMasked();
         int i = e.getActionIndex();
         switch (action) {
@@ -1130,10 +1252,12 @@ class KeyboardView extends View {
                 pointer = e.getPointerId(i);
                 down = keyAt(e.getX(i), e.getY(i));
                 removeCallbacks(hidePreview);
-                preview = page != EMOJIS && down != null && isCharacter(down.code) ? down : null;
+                preview = !isPanel(page) && down != null && isCharacter(down.code)
+                        && prefs.getBoolean("popups", true) ? down : null;
                 previewShown = android.os.SystemClock.uptimeMillis();
-                if (down != null) postDelayed(longPress, 350);
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (down != null) postDelayed(longPress, prefs.getInt("delay", 350));
+                if (down != null) click(down.code);
+                buzz(HapticFeedbackConstants.KEYBOARD_TAP);
                 invalidate();
                 break;
             case MotionEvent.ACTION_MOVE:

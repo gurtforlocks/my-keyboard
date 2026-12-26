@@ -24,10 +24,11 @@ class EmojiData {
     final List<List<String>> sections = new ArrayList<>();
     final Map<String, String[]> tones = new HashMap<>();
     private final List<String[]> names = new ArrayList<>(); // emoji, " english name"
-    private final SharedPreferences store;
+    private final SharedPreferences store, settings;
 
     EmojiData(Context context) {
         store = context.getSharedPreferences("recent", 0);
+        settings = context.getSharedPreferences("settings", 0);
         List<String> recent = new ArrayList<>();
         String saved = store.getString("emoji", "");
         if (!saved.isEmpty()) recent.addAll(Arrays.asList(saved.split(" ")));
@@ -93,6 +94,7 @@ class EmojiData {
     }
 
     void used(String emoji) {
+        if (!settings.getBoolean("emojiHistory", true)) return;
         List<String> latest = saved();
         latest.remove(emoji);
         latest.add(0, emoji);

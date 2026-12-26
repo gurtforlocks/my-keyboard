@@ -15,6 +15,25 @@ import android.view.inputmethod.InputConnection;
 public class KeyboardService extends InputMethodService {
     private KeyboardView view;
 
+    Clips clips;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        // Older builds saved typed words. Wipe them.
+        getSharedPreferences("learned", 0).edit().clear().apply();
+        getSharedPreferences("settings", 0).edit().remove("learn").apply();
+        clips = new Clips(this, () -> {
+            if (view != null) view.invalidate();
+        });
+    }
+
+    @Override
+    public void onDestroy() {
+        clips.close();
+        super.onDestroy();
+    }
+
     @Override
     public View onCreateInputView() {
         view = new KeyboardView(this);
@@ -62,6 +81,7 @@ public class KeyboardService extends InputMethodService {
         super.onStartInputView(info, restarting);
         darkNavigationBar();
         fastRefresh();
+        clips.read();
         if (view != null) {
             view.reset();
         }
@@ -89,13 +109,34 @@ public class KeyboardService extends InputMethodService {
     void type(String text) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
-        String finished = null, previous = null;
-        if (text.equals(" ") || text.equals("\n")) {
-            finished = wordBeforeCursor();
-            if (!finished.isEmpty()) previous = previousWord(finished);
-        }
         ic.commitText(text, 1);
-        if (view != null) view.afterType(finished, previous);
+        if (view != null) view.updateSuggestions();
+    }
+
+    private long lastSpace;
+
+    /** A space, or a full stop when space is tapped twice and that is turned on. */
+    void space() {
+        InputConnection ic = getCurrentInputConnection();
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean twice = now - lastSpace < 500;
+        lastSpace = now;
+        if (ic != null && twice && getSharedPreferences("settings", 0).getBoolean("period", false)) {
+            CharSequence before = ic.getTextBeforeCursor(2, 0);
+            if (before != null && before.length() == 2 && before.charAt(1) == ' '
+                    && Character.isLetterOrDigit(before.charAt(0))) {
+                ic.deleteSurroundingText(1, 0);
+                type(". ");
+                return;
+            }
+        }
+        type(" ");
+    }
+
+    /** Puts a clipboard item into the app. */
+    void paste(String text) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic != null) ic.commitText(text, 1);
     }
 
     /** The letters just before the cursor; empty in password and no-suggestion fields. */
@@ -110,11 +151,11 @@ public class KeyboardService extends InputMethodService {
         return before == null ? "" : lastWord(before, before.length());
     }
 
-    /** The word typed just before the given word. */
-    private String previousWord(String finished) {
+    /** The word typed just before the one at the cursor. */
+    String wordBefore(String current) {
         CharSequence before = textBeforeCursor();
         if (before == null) return "";
-        return lastWord(before, before.length() - finished.length());
+        return lastWord(before, before.length() - current.length());
     }
 
     private CharSequence textBeforeCursor() {
@@ -137,12 +178,7 @@ public class KeyboardService extends InputMethodService {
         return Character.isLetter(c) || c == '\'' || c == '\u200C';
     }
 
-    /** True when the setup screen lets the keyboard remember typed words. */
-    boolean remembers() {
-        return getSharedPreferences("settings", 0).getBoolean("learn", true);
-    }
-
-    /** True in password and incognito fields, where nothing should be remembered. */
+    /** True in password and incognito fields, where the clipboard list is not added to. */
     boolean isPrivate() {
         EditorInfo info = getCurrentInputEditorInfo();
         if (info == null) return true;
@@ -177,7 +213,7 @@ public class KeyboardService extends InputMethodService {
         ic.deleteSurroundingText(count, 0);
         ic.commitText(word + " ", 1);
         ic.endBatchEdit();
-        if (view != null) view.afterType(word, null);
+        if (view != null) view.updateSuggestions();
     }
 
     @Override

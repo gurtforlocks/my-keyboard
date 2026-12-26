@@ -127,6 +127,139 @@ class Words {
         return found;
     }
 
+    // ---- English: completions and typo fixes, ranked together ----
+
+    private static final int FIX_FROM = 30000;  // only offer fixes to common words
+    private static final int KNOWN = 20000;     // a typed word this common is not a typo
+    private static final String[] ROWS_OF_KEYS = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+
+    private static final String[] SHORTHAND = {
+            "i", "I", "im", "I'm", "ive", "I've", "ill", "I'll", "id", "I'd",
+            "dont", "don't", "doesnt", "doesn't", "didnt", "didn't", "cant", "can't",
+            "wont", "won't", "isnt", "isn't", "arent", "aren't", "wasnt", "wasn't",
+            "werent", "weren't", "couldnt", "couldn't", "wouldnt", "wouldn't",
+            "shouldnt", "shouldn't", "havent", "haven't", "hasnt", "hasn't",
+            "hadnt", "hadn't", "youre", "you're", "youve", "you've", "youll", "you'll",
+            "theyre", "they're", "thats", "that's", "whats", "what's",
+            "theres", "there's", "heres", "here's", "lets", "let's"};
+
+    private static class Guess {
+        final String word;
+        final double score; // lower is better
+        Guess(String word, double score) { this.word = word; this.score = score; }
+    }
+
+    /**
+     * The best words for what has been typed so far. likely holds the words
+     * that often follow the previous one, and those are moved up.
+     */
+    List<String> english(String typed, List<String> likely, int max) {
+        List<String> found = new ArrayList<>();
+        String prefix = fold(typed);
+        String[] keys = folded, words = shown;
+        int[] ranks = rank;
+        if (prefix.isEmpty()) return found;
+
+        // "dont" becomes "don't" before anything else.
+        for (int i = 0; i < SHORTHAND.length; i += 2) {
+            if (SHORTHAND[i].equals(prefix) && !SHORTHAND[i + 1].equals(typed)) {
+                found.add(SHORTHAND[i + 1]);
+                break;
+            }
+        }
+
+        int at = lowerBound(keys, prefix);
+        boolean known = at < keys.length && keys[at].equals(prefix) && ranks[at] < KNOWN;
+        List<Guess> guesses = new ArrayList<>();
+        // Words that start with what was typed.
+        for (int i = at; i < keys.length && keys[i].startsWith(prefix); i++) {
+            if (keys[i].equals(prefix)) continue;
+            double extra = Math.min(4, keys[i].length() - prefix.length()) * .25;
+            offer(guesses, words[i], extra * 2 + Math.log(ranks[i] + 10));
+        }
+        // Words one or two slips away, when what was typed does not look like a word.
+        if (!known && prefix.length() >= 2) {
+            double allowed = prefix.length() <= 2 ? .8 : prefix.length() <= 4 ? 1.2 : 2;
+            for (int i = 0; i < keys.length; i++) {
+                if (ranks[i] >= FIX_FROM || Math.abs(keys[i].length() - prefix.length()) > 2
+                        || keys[i].startsWith(prefix)) continue;
+                double cost = slips(prefix, keys[i], allowed);
+                if (cost <= allowed) offer(guesses, words[i], cost * 4 + Math.log(ranks[i] + 10));
+            }
+        }
+        for (String word : likely) {
+            if (word.length() > prefix.length() && fold(word).startsWith(prefix)) {
+                for (int i = guesses.size() - 1; i >= 0; i--) {
+                    if (guesses.get(i).word.equals(word)) guesses.remove(i);
+                }
+                guesses.add(new Guess(word, -1));
+            }
+        }
+        Collections.sort(guesses, (a, b) -> Double.compare(a.score, b.score));
+        for (int i = 0; i < guesses.size() && found.size() < max; i++) {
+            String word = guesses.get(i).word;
+            if (!found.contains(word)) found.add(word);
+        }
+        return found;
+    }
+
+    /** Keeps only a short list of the best guesses. */
+    private static void offer(List<Guess> best, String word, double score) {
+        int at = best.size();
+        while (at > 0 && best.get(at - 1).score > score) at--;
+        if (at >= 6) return;
+        best.add(at, new Guess(word, score));
+        if (best.size() > 6) best.remove(6);
+    }
+
+    /**
+     * How far apart two words are as typing mistakes: a neighbouring key,
+     * two letters swapped or a doubled letter count for less than other changes.
+     */
+    static double slips(String typed, String word, double limit) {
+        int n = typed.length(), m = word.length();
+        double[] older = new double[m + 1], last = new double[m + 1], row = new double[m + 1];
+        for (int j = 0; j <= m; j++) last[j] = j;
+        for (int i = 1; i <= n; i++) {
+            char a = typed.charAt(i - 1);
+            row[0] = i;
+            double lowest = row[0];
+            for (int j = 1; j <= m; j++) {
+                char b = word.charAt(j - 1);
+                double change = a == b ? 0 : neighbours(a, b) ? .8 : 1.3;
+                double extra = i > 1 && typed.charAt(i - 2) == a ? .6 : 1;
+                double missed = b == '\'' ? .2 : j > 1 && word.charAt(j - 2) == b ? .6 : 1;
+                double cost = Math.min(last[j - 1] + change,
+                        Math.min(last[j] + extra, row[j - 1] + missed));
+                if (i > 1 && j > 1 && a != b && a == word.charAt(j - 2) && typed.charAt(i - 2) == b) {
+                    cost = Math.min(cost, older[j - 2] + .7);
+                }
+                // The first letter is rarely the wrong one.
+                if (i == 1 && j == 1 && a != b) cost += .4;
+                row[j] = cost;
+                lowest = Math.min(lowest, cost);
+            }
+            if (lowest > limit) return lowest;
+            double[] spare = older;
+            older = last;
+            last = row;
+            row = spare;
+        }
+        return last[m];
+    }
+
+    private static boolean neighbours(char a, char b) {
+        int rowA = -1, rowB = -1;
+        float x = 0, y = 0;
+        for (int r = 0; r < ROWS_OF_KEYS.length; r++) {
+            int i = ROWS_OF_KEYS[r].indexOf(a), j = ROWS_OF_KEYS[r].indexOf(b);
+            float shift = r == 0 ? 0 : r == 1 ? .5f : 1.5f;
+            if (i >= 0) { rowA = r; x = i + shift; }
+            if (j >= 0) { rowB = r; y = j + shift; }
+        }
+        return rowA >= 0 && rowB >= 0 && Math.abs(rowA - rowB) <= 1 && Math.abs(x - y) <= 1;
+    }
+
     /** The first place where a key is not smaller than the prefix. */
     private static int lowerBound(String[] keys, String prefix) {
         int low = 0, high = keys.length;

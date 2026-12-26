@@ -11,11 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * The common English word pairs packed into the app. It gives a next-word
- * guess from the first use, before this person has typed anything, and the
- * words this person types are added on top of it.
- */
+/** The common English word pairs packed into the app, for next-word guesses. */
 class Bigrams {
     private static final int KEEP = 4;
     private volatile Map<String, String[]> next = Collections.emptyMap();
