@@ -119,6 +119,10 @@ class KeyboardView extends View {
                 show(english ? ENGLISH : KURDISH);
                 updateSuggestions();
                 buzz(HapticFeedbackConstants.LONG_PRESS);
+            } else if (down.code.equals(ENTER) && !isSearch(page)) {
+                held = true;
+                buzz(HapticFeedbackConstants.LONG_PRESS);
+                show(CLIPBOARD);
             } else if (MORE.containsKey(down.code) && !isSearch(page) && prefs.getBoolean("accents", true)) {
                 openPopup();
             }
@@ -146,7 +150,9 @@ class KeyboardView extends View {
     private final Words englishWords, kurdishWords;
     private final Bigrams bigrams;
     private List<String> suggestions = new ArrayList<>();
-    private String typed = "";
+    private String typed = "", lead = "";
+    private final String[] barWords = {"", "", ""}, oldWords = {"", "", ""};
+    private long barChanged;
     private int pressedWord = -1;
     private boolean onStrip, caps;
     private long lastShift;
@@ -439,7 +445,7 @@ class KeyboardView extends View {
                         key.code.equals(DEL) ? 22 : 14, 0xFFFFFFFF);
                 continue;
             }
-            boolean pressed = key == down && key != preview;
+            boolean pressed = key == down || key == preview;
             if (key.code.equals(EMOJI) || key.code.equals(GLOBE)) {
                 // Position and size follow the bar, so they grow with the height setting.
                 float middle = r.top + r.height() * .52f, radius = r.height() * .27f;
@@ -570,20 +576,10 @@ class KeyboardView extends View {
 
     // ---- Clipboard panel ----
 
-    private static final float CLIP_BUTTON = 42, HEAD = 40, ROW = 48;
-    private static final int ON_CLIP = -2;
+    private static final float HEAD = 40, ROW = 48;
     private float clipScroll, clipStartScroll, clipStartY;
     private int clipRow = -1;
     private boolean onClips, clipDragged;
-
-    private void drawClipIcon(Canvas canvas, float x, float y) {
-        paint.setColor(0xFFFFFFFF);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1.6f * dp);
-        canvas.drawRoundRect(new RectF(x - 7 * dp, y - 8 * dp, x + 7 * dp, y + 10 * dp), 2 * dp, 2 * dp, paint);
-        paint.setStyle(Paint.Style.FILL);
-        canvas.drawRoundRect(new RectF(x - 3.5f * dp, y - 11 * dp, x + 3.5f * dp, y - 6 * dp), dp, dp, paint);
-    }
 
     private float clipTop() { return headroom + HEAD * dp; }
     private float clipBottom() { return getHeight() - BAR * dp; }
@@ -671,12 +667,17 @@ class KeyboardView extends View {
         if (service == null) return;
         typed = service.wordBeforeCursor();
         List<String> next = new ArrayList<>();
+        String previous = "";
         if (!prefs.getBoolean("suggest", true)) {
             typed = "";
+            lead = "";
+            suggestions = next;
+            invalidate();
+            return;
         } else if (!typed.isEmpty()) {
             if (typed.charAt(0) < 0x250) {
-                String previous = service.wordBefore(typed);
-                List<String> likely = previous.isEmpty() ? new ArrayList<>() : bigrams.after(previous, 4);
+                String before = service.wordBefore(typed);
+                List<String> likely = before.isEmpty() ? new ArrayList<>() : bigrams.after(before, 4);
                 boolean first = Character.isUpperCase(typed.charAt(0));
                 boolean all = typed.length() > 1 && typed.equals(typed.toUpperCase(Locale.ROOT));
                 for (String word : englishWords.english(typed, likely, 2)) {
@@ -688,12 +689,13 @@ class KeyboardView extends View {
                 for (String word : kurdishWords.startingWith(typed, 2)) next.add(word);
             }
         } else {
-            // After a space, offer the words that often come next.
-            String previous = service.previousWord();
+            // After a space, keep the last word and offer what often comes next.
+            previous = service.previousWord();
             if (!previous.isEmpty() && previous.charAt(0) < 0x250) {
-                for (String word : bigrams.after(previous, 3)) next.add(word.equals("i") ? "I" : word);
+                for (String word : bigrams.after(previous, 2)) next.add(word.equals("i") ? "I" : word);
             }
         }
+        lead = typed.isEmpty() ? previous : typed;
         suggestions = next;
         invalidate();
     }
@@ -702,42 +704,59 @@ class KeyboardView extends View {
         return Character.toUpperCase(word.charAt(0)) + word.substring(1);
     }
 
-    /** What the strip shows: what was typed, then the completions, or the next words. */
+    /** What the strip shows: the word in hand, then up to two more. */
     private List<String> choices() {
         List<String> list = new ArrayList<>();
-        if (typed.isEmpty()) {
-            list.addAll(suggestions);
-            return list;
-        }
-        list.add(typed);
+        if (lead.isEmpty()) return list;
+        list.add(lead);
         for (int i = 0; i < suggestions.size() && list.size() < 3; i++) list.add(suggestions.get(i));
         return list;
     }
 
+    private static final int WORD = 0xFFC9C9CC, FADE = 140;
+
     private void drawStrip(Canvas canvas) {
         List<String> list = choices();
-        float left = CLIP_BUTTON * dp;
-        float cell = (getWidth() - left) / 3f, middle = headroom + STRIP * dp / 2;
-        if (pressedWord == ON_CLIP) {
-            box(canvas, new RectF(4 * dp, headroom + 4 * dp, left - 2 * dp, headroom + STRIP * dp - 2 * dp), KEY);
-        }
-        drawClipIcon(canvas, left / 2, middle);
+        float cell = getWidth() / 3f, middle = headroom + STRIP * dp / 2;
         if (pressedWord >= 0 && pressedWord < list.size()) {
-            box(canvas, new RectF(left + pressedWord * cell + 4 * dp, headroom + 4 * dp,
-                    left + (pressedWord + 1) * cell - 4 * dp, headroom + STRIP * dp - 2 * dp), KEY);
+            box(canvas, new RectF(pressedWord * cell + 4 * dp, headroom + 4 * dp,
+                    (pressedWord + 1) * cell - 4 * dp, headroom + STRIP * dp - 2 * dp), KEY);
         }
-        paint.setColor(0x33FFFFFF);
-        for (int i = 1; i < 3 && !list.isEmpty(); i++) {
-            canvas.drawRect(left + i * cell, middle - 10 * dp, left + i * cell + dp, middle + 10 * dp, paint);
+        paint.setColor(0x14FFFFFF);
+        for (int i = 1; i < 3; i++) {
+            canvas.drawRect(i * cell, middle - 10 * dp, i * cell + dp, middle + 10 * dp, paint);
         }
-        for (int i = 0; i < list.size(); i++) {
-            String word = list.get(i);
-            float size = 17;
-            paint.setTextSize(size * dp);
-            float width = paint.measureText(word);
-            if (width > cell - 12 * dp) size *= (cell - 12 * dp) / width;
-            text(canvas, word, left + (i + .5f) * cell, middle, size, 0xFFFFFFFF);
+        long now = android.os.SystemClock.uptimeMillis();
+        for (int i = 0; i < 3; i++) {
+            String word = i < list.size() ? list.get(i) : "";
+            if (i == 0 && !word.isEmpty()) word = "\"" + word + "\"";
+            if (!word.equals(barWords[i])) {
+                oldWords[i] = barWords[i];
+                barWords[i] = word;
+                barChanged = now;
+            }
         }
+        // Words that change melt into the new ones.
+        float fade = Math.min(1, (now - barChanged) / (float) FADE);
+        for (int i = 0; i < 3; i++) {
+            if (fade < 1 && !oldWords[i].equals(barWords[i])) {
+                barWord(canvas, oldWords[i], (i + .5f) * cell, middle, cell, 1 - fade);
+                barWord(canvas, barWords[i], (i + .5f) * cell, middle, cell, fade);
+            } else {
+                barWord(canvas, barWords[i], (i + .5f) * cell, middle, cell, 1);
+            }
+        }
+        if (fade < 1) postInvalidateOnAnimation();
+        else System.arraycopy(barWords, 0, oldWords, 0, 3);
+    }
+
+    private void barWord(Canvas canvas, String word, float x, float y, float cell, float alpha) {
+        if (word.isEmpty()) return;
+        float size = 16;
+        paint.setTextSize(size * dp);
+        float width = paint.measureText(word);
+        if (width > cell - 12 * dp) size *= (cell - 12 * dp) / width;
+        text(canvas, word, x, y, size, Math.round(255 * alpha) << 24 | (WORD & 0xFFFFFF));
     }
 
     private boolean touchStrip(MotionEvent e) {
@@ -745,22 +764,18 @@ class KeyboardView extends View {
         if (action == MotionEvent.ACTION_DOWN) {
             onStrip = e.getY() >= headroom && e.getY() < headroom + STRIP * dp;
             if (!onStrip) return false;
-            float left = CLIP_BUTTON * dp;
-            pressedWord = e.getX() < left ? ON_CLIP
-                    : Math.min(2, (int) ((e.getX() - left) / ((getWidth() - left) / 3f)));
+            pressedWord = Math.max(0, Math.min(2, (int) (e.getX() / (getWidth() / 3f))));
             invalidate();
             return true;
         }
         if (!onStrip) return false;
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             List<String> list = choices();
-            if (action == MotionEvent.ACTION_UP && pressedWord == ON_CLIP) {
-                buzz(HapticFeedbackConstants.KEYBOARD_TAP);
-                show(CLIPBOARD);
-            } else if (action == MotionEvent.ACTION_UP && pressedWord >= 0 && pressedWord < list.size()) {
+            if (action == MotionEvent.ACTION_UP && pressedWord >= 0 && pressedWord < list.size()) {
                 String pick = list.get(pressedWord);
-                if (typed.isEmpty()) service.type(pick + " ");
-                else service.replaceWord(typed, pick);
+                // After a space the left word is already in the text.
+                if (!typed.isEmpty()) service.replaceWord(typed, pick);
+                else if (pressedWord > 0) service.type(pick + " ");
             }
             pressedWord = -1;
             onStrip = false;
@@ -821,34 +836,19 @@ class KeyboardView extends View {
         canvas.drawRect(x - r * .48f, y + r * .2f, x + r * .48f, y + r * .32f, paint);
     }
 
-    /** The enlarged letter: one flat bubble that flows down into the pressed key. */
+    /** The enlarged letter: a rounded tile floating just above the pressed key. */
     private void drawPreview(Canvas canvas, Key key) {
         RectF r = key.box;
-        float w = r.width(), h = r.height();
-        float headWidth = w * 1.65f;
-        float left = Math.max(dp, Math.min(r.centerX() - headWidth / 2, getWidth() - headWidth - dp));
-        float right = left + headWidth;
-        float top = r.top - 1.08f * h;
-        float headEnd = r.top - .28f * h, stemStart = r.top + .2f * h;
-        float round = Math.min(w * .3f, 12 * dp), foot = 14 * r.width() / 109f;
-
-        Path p = new Path();
-        p.moveTo(left, top + round);
-        p.quadTo(left, top, left + round, top);
-        p.lineTo(right - round, top);
-        p.quadTo(right, top, right, top + round);
-        p.lineTo(right, headEnd);
-        p.cubicTo(right, headEnd + .24f * h, r.right, stemStart - .24f * h, r.right, stemStart);
-        p.lineTo(r.right, r.bottom - foot);
-        p.quadTo(r.right, r.bottom, r.right - foot, r.bottom);
-        p.lineTo(r.left + foot, r.bottom);
-        p.quadTo(r.left, r.bottom, r.left, r.bottom - foot);
-        p.lineTo(r.left, stemStart);
-        p.cubicTo(r.left, stemStart - .24f * h, left, headEnd + .24f * h, left, headEnd);
-        p.close();
-        paint.setColor(KEY);
-        canvas.drawPath(p, paint);
-        text(canvas, label(key.code), (left + right) / 2, r.top - .6f * h, 32, 0xFFFFFFFF);
+        float w = r.width() * 1.77f, h = r.height() * 1.5f;
+        float left = Math.max(dp, Math.min(r.centerX() - w / 2, getWidth() - w - dp));
+        float bottom = r.top - .1f * r.height();
+        float top = Math.max(0, bottom - h);
+        float round = w * .26f;
+        paint.setColor(0x55000000);
+        canvas.drawRoundRect(new RectF(left, top + 2 * dp, left + w, bottom + 2 * dp), round, round, paint);
+        paint.setColor(0xFF4A4A4A);
+        canvas.drawRoundRect(new RectF(left, top, left + w, bottom), round, round, paint);
+        text(canvas, label(key.code), left + w / 2, (top + bottom) / 2, 32, 0xFFFFFFFF);
     }
 
     // ---- Emoji page: search pill, one long grid, icon bar ----

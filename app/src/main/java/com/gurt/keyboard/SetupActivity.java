@@ -179,7 +179,7 @@ public class SetupActivity extends Activity {
                     Clips.clear(this);
                     toast("Clipboard history cleared");
                 });
-                note("Open it with the clipboard button at the left of the top bar. It is held in memory "
+                note("Hold the return key to open it. It is held in memory "
                         + "only, so a restart empties it. Text marked as a password is left out.");
                 break;
             case SOUNDS:
