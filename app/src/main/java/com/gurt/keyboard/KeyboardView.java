@@ -124,6 +124,7 @@ class KeyboardView extends View {
     private final SharedPreferences prefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener onPrefs;
     private EmojiData emoji;
+    private volatile EmojiData preloaded;
     private final OverScroller scroller;
     private VelocityTracker velocity;
     private float scroll, startX, startY, startScroll;
@@ -158,6 +159,7 @@ class KeyboardView extends View {
         kurdishWords = new Words(service, "words-ckb.txt", true, ready);
         learned = new Learned(service);
         bigrams = new Bigrams(service, "bigrams-en.txt");
+        new Thread(() -> preloaded = new EmojiData(service), "emoji").start();
         prefs = service.getSharedPreferences("settings", 0);
         onPrefs = (p, key) -> requestLayout();
         prefs.registerOnSharedPreferenceChangeListener(onPrefs);
@@ -174,7 +176,7 @@ class KeyboardView extends View {
     }
 
     private void show(String[][] next) {
-        if (next == EMOJIS && emoji == null) emoji = new EmojiData(getContext());
+        if (next == EMOJIS && emoji == null) emoji = preloaded != null ? preloaded : new EmojiData(getContext());
         preview = null;
         stopSlide();
         // Recent emojis only change when the panel is opened again.
@@ -314,7 +316,7 @@ class KeyboardView extends View {
         opening = open;
         progress = 0;
         slide = ValueAnimator.ofFloat(0, 1);
-        slide.setDuration(280);
+        slide.setDuration(380);
         // Progress is plain time; the movement is eased when drawing.
         slide.setInterpolator(new LinearInterpolator());
         slide.addUpdateListener(a -> {
@@ -338,17 +340,18 @@ class KeyboardView extends View {
         }
         // Two cards: the keys sink back while the emoji panel slides over them.
         float distance = getHeight() - headroom;
-        float moved = 1 - (float) Math.pow(1 - progress, 3.2);
+        // Spring-like glide: quick start, long soft landing, no bounce.
+        float moved = (1 - (1 + 10 * progress) * (float) Math.exp(-10 * progress)) / .9995f;
         canvas.save();
         canvas.clipRect(0, headroom, getWidth(), getHeight());
         paint.setColor(BACKGROUND);
         canvas.drawRoundRect(card(0), 20 * dp, 20 * dp, paint);
         if (opening) {
             drawBackCard(canvas, behind, moved);
-            drawFrontCard(canvas, incoming, distance * .42f * (1 - moved), Math.min(1, progress * 1.6f));
+            drawFrontCard(canvas, incoming, distance * .55f * (1 - moved), Math.min(1, moved * 1.5f));
         } else {
             drawBackCard(canvas, incoming, 1 - moved);
-            drawFrontCard(canvas, behind, distance * moved, 1 - progress * progress);
+            drawFrontCard(canvas, behind, distance * moved, 1 - moved * moved * moved);
         }
         canvas.restore();
     }
