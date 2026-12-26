@@ -296,7 +296,7 @@ class KeyboardView extends View {
     // ---- Emoji panel slide ----
 
     private Bitmap behind;       // picture of the screen we are leaving
-    private Bitmap incoming;     // picture of the emoji panel while it rises
+    private Bitmap incoming;     // picture of the screen we are going to
     private boolean opening;
     private float progress = 1;
     private ValueAnimator slide;
@@ -310,11 +310,11 @@ class KeyboardView extends View {
     private void startSlide(Bitmap from, boolean open) {
         behind = from;
         // Drawing one picture per frame keeps the slide smooth.
-        incoming = open ? snapshot() : null;
+        incoming = snapshot();
         opening = open;
         progress = 0;
         slide = ValueAnimator.ofFloat(0, 1);
-        slide.setDuration(250);
+        slide.setDuration(280);
         // Progress is plain time; the movement is eased when drawing.
         slide.setInterpolator(new LinearInterpolator());
         slide.addUpdateListener(a -> {
@@ -336,27 +336,59 @@ class KeyboardView extends View {
             drawKeyboard(canvas);
             return;
         }
+        // Two cards: the keys sink back while the emoji panel slides over them.
         float distance = getHeight() - headroom;
         float moved = 1 - (float) Math.pow(1 - progress, 3.2);
         canvas.save();
         canvas.clipRect(0, headroom, getWidth(), getHeight());
+        paint.setColor(BACKGROUND);
+        canvas.drawRoundRect(card(0), 20 * dp, 20 * dp, paint);
         if (opening) {
-            // The emoji panel rises a third of the way while it cross-fades with the keys.
-            paint.setColor(BACKGROUND);
-            canvas.drawRoundRect(new RectF(0, headroom, getWidth(), getHeight() + 20 * dp), 20 * dp, 20 * dp, paint);
-            paint.setAlpha(Math.round(255 * (1 - progress)));
-            canvas.drawBitmap(behind, 0, 0, paint);
-            paint.setAlpha(Math.round(255 * progress));
-            canvas.drawBitmap(incoming, 0, distance * .32f * (1 - moved), paint);
+            drawBackCard(canvas, behind, moved);
+            drawFrontCard(canvas, incoming, distance * .42f * (1 - moved), Math.min(1, progress * 1.6f));
         } else {
-            // The keys are already there; the emoji panel drops off the bottom.
-            drawKeyboard(canvas);
-            paint.setColor(0xFF000000);
-            paint.setAlpha(Math.round(255 * (1 - moved * moved)));
-            canvas.drawBitmap(behind, 0, distance * moved, paint);
+            drawBackCard(canvas, incoming, 1 - moved);
+            drawFrontCard(canvas, behind, distance * moved, 1 - progress * progress);
         }
+        canvas.restore();
+    }
+
+    private RectF card(float offset) {
+        return new RectF(0, headroom + offset, getWidth(), getHeight() + offset + 20 * dp);
+    }
+
+    /** The card underneath: depth 0 is flat, 1 is pushed back, smaller and darker. */
+    private void drawBackCard(Canvas canvas, Bitmap picture, float depth) {
+        canvas.save();
+        canvas.translate(0, getHeight() * .035f * depth);
+        float scale = 1 - .06f * depth;
+        canvas.scale(scale, scale, getWidth() / 2f, getHeight());
+        paint.setAlpha(255);
+        canvas.drawBitmap(picture, 0, 0, paint);
+        paint.setColor(0xFF000000);
+        paint.setAlpha(Math.round(170 * depth));
+        canvas.drawRoundRect(card(0), 20 * dp, 20 * dp, paint);
         paint.setAlpha(255);
         canvas.restore();
+    }
+
+    /** The card on top, with a shadow and a fine edge so it reads as a separate layer. */
+    private void drawFrontCard(Canvas canvas, Bitmap picture, float offset, float alpha) {
+        float top = headroom + offset;
+        paint.setColor(0xFF000000);
+        paint.setShader(new LinearGradient(0, top - 18 * dp, 0, top + 6 * dp,
+                0x00000000, Math.round(140 * alpha) << 24, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, top - 18 * dp, getWidth(), top + 6 * dp, paint);
+        paint.setShader(null);
+        paint.setAlpha(Math.round(255 * alpha));
+        canvas.drawBitmap(picture, 0, offset, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp);
+        paint.setColor(0xFFFFFFFF);
+        paint.setAlpha(Math.round(36 * alpha));
+        canvas.drawRoundRect(card(offset + dp / 2), 20 * dp, 20 * dp, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
     }
 
     private void drawKeyboard(Canvas canvas) {
