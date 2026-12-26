@@ -183,7 +183,7 @@ class KeyboardView extends View {
         if (next == EMOJIS && page != EMOJIS && !isSearch(page)) emoji.refreshRecent();
         boolean open = next == EMOJIS && page != EMOJIS && !isSearch(page);
         boolean close = page == EMOJIS && next != EMOJIS && !isSearch(next);
-        Bitmap from = (open || close) && getWidth() > 0 && isShown() ? snapshot() : null;
+        Bitmap from = (open || close) && getWidth() > 0 && isShown() ? snapshot(0) : null;
         scroll = 0;
         scroller.forceFinished(true);
         page = next;
@@ -303,20 +303,32 @@ class KeyboardView extends View {
     private float progress = 1;
     private ValueAnimator slide;
 
-    private Bitmap snapshot() {
-        Bitmap picture = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+    // Reused between slides, so no large memory is allocated while animating.
+    private final Bitmap[] buffers = new Bitmap[2];
+    private final Runnable startAnimation = () -> { if (slide != null) slide.start(); };
+    private final Runnable startNextFrame = () -> postOnAnimation(startAnimation);
+
+    private Bitmap snapshot(int slot) {
+        Bitmap picture = buffers[slot];
+        if (picture == null || picture.getWidth() != getWidth() || picture.getHeight() != getHeight()) {
+            picture = buffers[slot] = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+        } else {
+            picture.eraseColor(0);
+        }
         drawKeyboard(new Canvas(picture));
+        // Hand it to the graphics chip before the first moving frame.
+        picture.prepareToDraw();
         return picture;
     }
 
     private void startSlide(Bitmap from, boolean open) {
         behind = from;
         // Drawing one picture per frame keeps the slide smooth.
-        incoming = snapshot();
+        incoming = snapshot(1);
         opening = open;
         progress = 0;
         slide = ValueAnimator.ofFloat(0, 1);
-        slide.setDuration(380);
+        slide.setDuration(400);
         // Progress is plain time; the movement is eased when drawing.
         slide.setInterpolator(new LinearInterpolator());
         slide.addUpdateListener(a -> {
@@ -324,10 +336,14 @@ class KeyboardView extends View {
             if (progress >= 1) behind = incoming = null;
             invalidate();
         });
-        slide.start();
+        // Let one still frame draw first, so building the pictures does not eat into the motion.
+        invalidate();
+        postOnAnimation(startNextFrame);
     }
 
     private void stopSlide() {
+        removeCallbacks(startNextFrame);
+        removeCallbacks(startAnimation);
         if (slide != null) slide.cancel();
         behind = incoming = null;
     }
@@ -341,7 +357,7 @@ class KeyboardView extends View {
         // Two cards: the keys sink back while the emoji panel slides over them.
         float distance = getHeight() - headroom;
         // Spring-like glide: quick start, long soft landing, no bounce.
-        float moved = (1 - (1 + 10 * progress) * (float) Math.exp(-10 * progress)) / .9995f;
+        float moved = (1 - (1 + 9 * progress) * (float) Math.exp(-9 * progress)) / .99877f;
         canvas.save();
         canvas.clipRect(0, headroom, getWidth(), getHeight());
         paint.setColor(BACKGROUND);
@@ -367,6 +383,7 @@ class KeyboardView extends View {
         float scale = 1 - .06f * depth;
         canvas.scale(scale, scale, getWidth() / 2f, getHeight());
         paint.setAlpha(255);
+        paint.setFilterBitmap(true);
         canvas.drawBitmap(picture, 0, 0, paint);
         paint.setColor(0xFF000000);
         paint.setAlpha(Math.round(170 * depth));
@@ -384,6 +401,7 @@ class KeyboardView extends View {
         canvas.drawRect(0, top - 18 * dp, getWidth(), top + 6 * dp, paint);
         paint.setShader(null);
         paint.setAlpha(Math.round(255 * alpha));
+        paint.setFilterBitmap(true);
         canvas.drawBitmap(picture, 0, offset, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(dp);
