@@ -364,10 +364,10 @@ class KeyboardView extends View {
         canvas.drawRoundRect(card(0), 20 * dp, 20 * dp, paint);
         if (opening) {
             drawBackCard(canvas, behind, moved);
-            drawFrontCard(canvas, incoming, distance * .55f * (1 - moved), Math.min(1, moved * 1.5f));
+            drawFrontCard(canvas, incoming, distance * .55f * (1 - moved), Math.min(1, moved * 1.5f), 1 - moved);
         } else {
             drawBackCard(canvas, incoming, 1 - moved);
-            drawFrontCard(canvas, behind, distance * moved, 1 - moved * moved * moved);
+            drawFrontCard(canvas, behind, distance * moved, 1 - moved * moved * moved, Math.min(1, moved * 6));
         }
         canvas.restore();
     }
@@ -393,7 +393,7 @@ class KeyboardView extends View {
     }
 
     /** The card on top, with a shadow and a fine edge so it reads as a separate layer. */
-    private void drawFrontCard(Canvas canvas, Bitmap picture, float offset, float alpha) {
+    private void drawFrontCard(Canvas canvas, Bitmap picture, float offset, float alpha, float rim) {
         float top = headroom + offset;
         paint.setColor(0xFF000000);
         paint.setShader(new LinearGradient(0, top - 18 * dp, 0, top + 6 * dp,
@@ -406,7 +406,7 @@ class KeyboardView extends View {
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(dp);
         paint.setColor(0xFFFFFFFF);
-        paint.setAlpha(Math.round(36 * alpha));
+        paint.setAlpha(Math.round(36 * alpha * rim));
         canvas.drawRoundRect(card(offset + dp / 2), 20 * dp, 20 * dp, paint);
         paint.setStyle(Paint.Style.FILL);
         paint.setAlpha(255);
@@ -781,7 +781,7 @@ class KeyboardView extends View {
         // Frosted-glass look: see-through dark tint.
         RectF all = new RectF(0, headroom, getWidth(), getHeight() + 20 * dp);
         paint.setColor(BACKGROUND);
-        canvas.drawRoundRect(all, 18 * dp, 18 * dp, paint);
+        canvas.drawRoundRect(all, 20 * dp, 20 * dp, paint);
 
         RectF pill = new RectF(10 * dp, headroom + 7 * dp, getWidth() - 10 * dp, headroom + 41 * dp);
         paint.setColor(0x2EFFFFFF);

@@ -3,6 +3,7 @@ package com.gurt.keyboard;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
 import android.text.InputType;
+import android.view.Display;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
@@ -18,6 +19,23 @@ public class KeyboardService extends InputMethodService {
     public View onCreateInputView() {
         view = new KeyboardView(this);
         return view;
+    }
+
+    /** Asks for the screen's highest refresh rate while the keyboard is up. */
+    @SuppressWarnings("deprecation")
+    private void fastRefresh() {
+        Window window = getWindow().getWindow();
+        if (window == null) return;
+        float fastest = 0;
+        WindowManager screen = (WindowManager) getSystemService(WINDOW_SERVICE);
+        for (Display.Mode mode : screen.getDefaultDisplay().getSupportedModes()) {
+            fastest = Math.max(fastest, mode.getRefreshRate());
+        }
+        WindowManager.LayoutParams params = window.getAttributes();
+        if (params.preferredRefreshRate != fastest) {
+            params.preferredRefreshRate = fastest;
+            window.setAttributes(params);
+        }
     }
 
     /** Colours the system bar under the keyboard to match it, with light icons. */
@@ -43,6 +61,7 @@ public class KeyboardService extends InputMethodService {
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
         darkNavigationBar();
+        fastRefresh();
         if (view != null) {
             view.reset();
         }
