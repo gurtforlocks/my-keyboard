@@ -26,6 +26,28 @@ class Words {
     private volatile String[] folded = new String[0]; // sorted, for the search
     private volatile String[] shown = new String[0];  // spelling for the strip
     private volatile int[] rank = new int[0];         // 0 is the most common
+    private volatile Common common = new Common(0);    // the words typos are fixed to
+
+    private static class Common {
+        final String[] key, word;
+        final int[] rank, letters;
+        Common(int size) {
+            key = new String[size];
+            word = new String[size];
+            rank = new int[size];
+            letters = new int[size];
+        }
+    }
+
+    /** One bit for each letter from a to z that the word has. */
+    private static int letters(String word) {
+        int bits = 0;
+        for (int i = 0; i < word.length(); i++) {
+            int c = word.charAt(i) - 'a';
+            if (c >= 0 && c < 26) bits |= 1 << c;
+        }
+        return bits;
+    }
 
     Words(Context context, String asset, boolean shortestFirst, Runnable ready) {
         new Thread(() -> {
@@ -46,6 +68,17 @@ class Words {
                 sortedKeys[i] = keys[at];
                 sortedShown[i] = list.get(at);
                 sortedRank[i] = at;
+            }
+            if (!shortestFirst) {
+                Common picked = new Common(Math.min(size, FIX_FROM));
+                for (int i = 0, n = 0; i < size; i++) {
+                    if (sortedRank[i] >= FIX_FROM) continue;
+                    picked.key[n] = sortedKeys[i];
+                    picked.word[n] = sortedShown[i];
+                    picked.rank[n] = sortedRank[i];
+                    picked.letters[n++] = letters(sortedKeys[i]);
+                }
+                common = picked;
             }
             folded = sortedKeys;
             shown = sortedShown;
@@ -180,11 +213,17 @@ class Words {
         // Words one or two slips away, when what was typed does not look like a word.
         if (!known && prefix.length() >= 2) {
             double allowed = prefix.length() <= 2 ? .8 : prefix.length() <= 4 ? 1.2 : 2;
-            for (int i = 0; i < keys.length; i++) {
-                if (ranks[i] >= FIX_FROM || Math.abs(keys[i].length() - prefix.length()) > 2
-                        || keys[i].startsWith(prefix)) continue;
-                double cost = slips(prefix, keys[i], allowed);
-                if (cost <= allowed) offer(guesses, words[i], cost * 4 + Math.log(ranks[i] + 10));
+            Common near = common;
+            int has = letters(prefix), missing = (int) (allowed / .6);
+            double[][] space = new double[3][64];
+            for (int i = 0; i < near.key.length; i++) {
+                String key = near.key[i];
+                // Skip quickly past words that cannot be close enough.
+                if (Math.abs(key.length() - prefix.length()) > 2 || key.length() > 60
+                        || Integer.bitCount(has & ~near.letters[i]) > missing
+                        || key.startsWith(prefix)) continue;
+                double cost = slips(prefix, key, allowed, space);
+                if (cost <= allowed) offer(guesses, near.word[i], cost * 4 + Math.log(near.rank[i] + 10));
             }
         }
         for (String word : likely) {
@@ -216,9 +255,9 @@ class Words {
      * How far apart two words are as typing mistakes: a neighbouring key,
      * two letters swapped or a doubled letter count for less than other changes.
      */
-    static double slips(String typed, String word, double limit) {
+    static double slips(String typed, String word, double limit, double[][] space) {
         int n = typed.length(), m = word.length();
-        double[] older = new double[m + 1], last = new double[m + 1], row = new double[m + 1];
+        double[] older = space[0], last = space[1], row = space[2];
         for (int j = 0; j <= m; j++) last[j] = j;
         for (int i = 1; i <= n; i++) {
             char a = typed.charAt(i - 1);

@@ -24,6 +24,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Draws the keys and handles touches. Nothing that is typed is saved. */
 class KeyboardView extends View {
@@ -151,6 +153,9 @@ class KeyboardView extends View {
     private final Bigrams bigrams;
     private List<String> suggestions = new ArrayList<>();
     private String typed = "", lead = "";
+    private static final ExecutorService search = Executors.newSingleThreadExecutor();
+    private volatile int latest;
+    private String lastAsked = "";
     private final String[] barWords = {"", "", ""}, oldWords = {"", "", ""};
     private long barChanged;
     private int pressedWord = -1;
@@ -168,7 +173,10 @@ class KeyboardView extends View {
         dp = getResources().getDisplayMetrics().density;
         headroom = 24 * dp;
         scroller = new OverScroller(service);
-        Runnable ready = () -> post(this::updateSuggestions);
+        Runnable ready = () -> post(() -> {
+            lastAsked = ""; // the list has just loaded, so look again
+            updateSuggestions();
+        });
         englishWords = new Words(service, "words-en.txt", false, ready);
         kurdishWords = new Words(service, "words-ckb.txt", true, ready);
         bigrams = new Bigrams(service, "bigrams-en.txt");
@@ -662,42 +670,54 @@ class KeyboardView extends View {
 
     // ---- Suggestion strip ----
 
-    /** Reads the word at the cursor and builds the strip. */
+    /**
+     * Reads the word at the cursor and builds the strip. The word lists are
+     * searched on another thread, so typing never waits for them.
+     */
     void updateSuggestions() {
         if (service == null) return;
-        typed = service.wordBeforeCursor();
+        final String word = service.wordBeforeCursor();
+        final boolean on = prefs.getBoolean("suggest", true);
+        final String previous = !on ? ""
+                : word.isEmpty() ? service.previousWord() : service.wordBefore(word);
+        // Each key press reports twice; search only once.
+        String asked = on + " " + word + " " + previous;
+        if (asked.equals(lastAsked)) return;
+        lastAsked = asked;
+        final int number = ++latest;
+        search.execute(() -> {
+            if (number != latest) return; // a newer key is already waiting
+            List<String> found = on ? suggest(word, previous) : new ArrayList<>();
+            post(() -> {
+                if (number != latest) return;
+                typed = on ? word : "";
+                lead = !on ? "" : word.isEmpty() ? previous : word;
+                suggestions = found;
+                invalidate();
+            });
+        });
+    }
+
+    private List<String> suggest(String word, String previous) {
         List<String> next = new ArrayList<>();
-        String previous = "";
-        if (!prefs.getBoolean("suggest", true)) {
-            typed = "";
-            lead = "";
-            suggestions = next;
-            invalidate();
-            return;
-        } else if (!typed.isEmpty()) {
-            if (typed.charAt(0) < 0x250) {
-                String before = service.wordBefore(typed);
-                List<String> likely = before.isEmpty() ? new ArrayList<>() : bigrams.after(before, 4);
-                boolean first = Character.isUpperCase(typed.charAt(0));
-                boolean all = typed.length() > 1 && typed.equals(typed.toUpperCase(Locale.ROOT));
-                for (String word : englishWords.english(typed, likely, 2)) {
-                    if (all) word = word.toUpperCase(Locale.ROOT);
-                    else if (first) word = capital(word);
-                    if (!word.equals(typed) && !next.contains(word)) next.add(word);
-                }
-            } else {
-                for (String word : kurdishWords.startingWith(typed, 2)) next.add(word);
+        if (word.isEmpty()) {
+            // After a space, offer what often comes next.
+            if (!previous.isEmpty() && previous.charAt(0) < 0x250) {
+                for (String other : bigrams.after(previous, 2)) next.add(other.equals("i") ? "I" : other);
+            }
+        } else if (word.charAt(0) < 0x250) {
+            List<String> likely = previous.isEmpty() ? new ArrayList<>() : bigrams.after(previous, 4);
+            boolean first = Character.isUpperCase(word.charAt(0));
+            boolean all = word.length() > 1 && word.equals(word.toUpperCase(Locale.ROOT));
+            for (String other : englishWords.english(word, likely, 2)) {
+                if (all) other = other.toUpperCase(Locale.ROOT);
+                else if (first) other = capital(other);
+                if (!other.equals(word) && !next.contains(other)) next.add(other);
             }
         } else {
-            // After a space, keep the last word and offer what often comes next.
-            previous = service.previousWord();
-            if (!previous.isEmpty() && previous.charAt(0) < 0x250) {
-                for (String word : bigrams.after(previous, 2)) next.add(word.equals("i") ? "I" : word);
-            }
+            next.addAll(kurdishWords.startingWith(word, 2));
         }
-        lead = typed.isEmpty() ? previous : typed;
-        suggestions = next;
-        invalidate();
+        return next;
     }
 
     private static String capital(String word) {
